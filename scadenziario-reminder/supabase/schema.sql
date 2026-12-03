@@ -1,0 +1,1179 @@
+-- =====================================================================
+-- Scadenziario — schema completo del database (istantanea)
+-- =====================================================================
+-- Estratto dal progetto Supabase di produzione il 2026-12-03, dopo la
+-- migrazione 20261203161722_revoke_anon_occurrences.
+--
+-- A COSA SERVE
+--   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
+--   NON eseguirlo sul progetto esistente: le tabelle esistono già.
+--
+-- COME SI USA
+--   1. SQL Editor del nuovo progetto → incollare ed eseguire questo file.
+--   2. Seguire la sezione "Come ricreare il progetto" del README
+--      (segreti, Edge Functions, job pianificato, variabili Vercel).
+--
+-- Le migrazioni in supabase/migrations/ restano lo storico delle modifiche
+-- successive al blocco 4; questo file contiene già il loro effetto.
+-- Le modifiche future vanno fatte con una nuova migrazione E aggiornando
+-- questo file.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- Estensioni (pg_cron e pg_net servono al promemoria Telegram giornaliero)
+-- ---------------------------------------------------------------------
+create extension if not exists pgcrypto with schema extensions;
+create extension if not exists pg_cron;
+create extension if not exists pg_net with schema extensions;
+
+-- ---------------------------------------------------------------------
+-- Tabelle
+-- ---------------------------------------------------------------------
+create table public.attachments (
+  id uuid default gen_random_uuid() not null,
+  user_id uuid not null,
+  deadline_id uuid not null,
+  occurrence_id uuid not null,
+  payment_id uuid,
+  storage_path text not null,
+  display_name text not null,
+  document_type text default 'other'::text not null,
+  description text,
+  mime_type text,
+  size_bytes bigint,
+  created_at timestamp with time zone default now() not null,
+  updated_at timestamp with time zone default now() not null
+);
+
+create table public.deadline_occurrences (
+  id uuid default gen_random_uuid() not null,
+  deadline_id uuid not null,
+  due_date date not null,
+  status text default 'open'::text not null,
+  created_at timestamp with time zone default now() not null,
+  updated_at timestamp with time zone default now() not null
+);
+
+create table public.deadlines (
+  id uuid default gen_random_uuid() not null,
+  user_id uuid not null,
+  title text not null,
+  category text not null,
+  due_date date not null,
+  recurrence text default 'none'::text not null,
+  amount_expected numeric,
+  notes text,
+  reminder_days integer[] default '{14,3,1}'::integer[] not null,
+  is_active boolean default true not null,
+  created_at timestamp with time zone default now() not null,
+  status text default 'open'::text not null,
+  recurrence_interval integer,
+  recurrence_unit text,
+  entity_id uuid,
+  deleted_at timestamp with time zone,
+  status_before_trash text,
+  owner_id uuid,
+  asset_id uuid
+);
+
+create table public.entities (
+  id uuid default gen_random_uuid() not null,
+  user_id uuid not null,
+  name text not null,
+  entity_type text not null,
+  description text,
+  created_at timestamp with time zone default now() not null,
+  updated_at timestamp with time zone default now() not null
+);
+
+create table public.notification_preferences (
+  user_id uuid not null,
+  show_banner boolean default true not null
+);
+
+create table public.payments (
+  id uuid default gen_random_uuid() not null,
+  deadline_id uuid not null,
+  paid_at date default CURRENT_DATE not null,
+  amount_paid numeric,
+  note text,
+  receipt_path text,
+  created_at timestamp with time zone default now() not null,
+  deadline_due_date_before date,
+  deadline_status_before text,
+  updated_at timestamp with time zone default now() not null,
+  occurrence_id uuid,
+  generated_occurrence_id uuid
+);
+
+create table public.reminder_events (
+  id uuid default gen_random_uuid() not null,
+  user_id uuid not null,
+  deadline_id uuid not null,
+  occurrence_id uuid not null,
+  due_date date not null,
+  remind_date date not null,
+  days_before integer not null,
+  created_at timestamp with time zone default now() not null,
+  read_at timestamp with time zone
+);
+
+create table public.reminder_log (
+  id uuid default gen_random_uuid() not null,
+  user_id uuid not null,
+  deadline_id uuid not null,
+  remind_date date not null,
+  days_left integer not null,
+  created_at timestamp with time zone default now() not null
+);
+
+create table public.telegram_settings (
+  user_id uuid not null,
+  chat_id text not null,
+  enabled boolean default true not null,
+  created_at timestamp with time zone default now() not null
+);
+
+-- ---------------------------------------------------------------------
+-- Chiavi primarie, vincoli unici e controlli
+-- ---------------------------------------------------------------------
+alter table public.attachments add constraint attachments_description_check CHECK ((length(description) <= 2000));
+alter table public.attachments add constraint attachments_display_name_check CHECK (((length(TRIM(BOTH FROM display_name)) >= 1) AND (length(TRIM(BOTH FROM display_name)) <= 255)));
+alter table public.attachments add constraint attachments_document_type_check CHECK ((document_type = ANY (ARRAY['receipt'::text, 'invoice'::text, 'f24'::text, 'discharge'::text, 'notice'::text, 'certificate'::text, 'other'::text])));
+alter table public.attachments add constraint attachments_owner_path CHECK ((split_part(storage_path, '/'::text, 1) = (user_id)::text));
+alter table public.attachments add constraint attachments_size_bytes_check CHECK (((size_bytes IS NULL) OR ((size_bytes >= 1) AND (size_bytes <= 10485760))));
+alter table public.attachments add constraint attachments_pkey PRIMARY KEY (id);
+alter table public.attachments add constraint attachments_storage_path_key UNIQUE (storage_path);
+alter table public.deadline_occurrences add constraint deadline_occurrences_status_check CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'skipped'::text, 'cancelled'::text])));
+alter table public.deadline_occurrences add constraint deadline_occurrences_pkey PRIMARY KEY (id);
+alter table public.deadline_occurrences add constraint deadline_occurrences_deadline_id_due_date_key UNIQUE (deadline_id, due_date);
+alter table public.deadlines add constraint deadlines_recurrence_interval_check CHECK (((recurrence_interval IS NULL) OR (recurrence_interval > 0)));
+alter table public.deadlines add constraint deadlines_recurrence_unit_check CHECK (((recurrence_unit IS NULL) OR (recurrence_unit = ANY (ARRAY['days'::text, 'weeks'::text, 'months'::text, 'years'::text]))));
+alter table public.deadlines add constraint deadlines_status_check CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text])));
+alter table public.deadlines add constraint deadlines_trash_state_check CHECK ((((deleted_at IS NULL) AND (status_before_trash IS NULL)) OR ((deleted_at IS NOT NULL) AND (status_before_trash = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text])) AND (status = 'cancelled'::text) AND (NOT is_active))));
+alter table public.deadlines add constraint deadlines_pkey PRIMARY KEY (id);
+alter table public.entities add constraint entities_entity_type_check CHECK ((entity_type = ANY (ARRAY['person'::text, 'property'::text, 'vehicle'::text, 'organization'::text, 'contract'::text, 'other'::text])));
+alter table public.entities add constraint entities_name_check CHECK (((length(TRIM(BOTH FROM name)) >= 1) AND (length(TRIM(BOTH FROM name)) <= 120)));
+alter table public.entities add constraint entities_pkey PRIMARY KEY (id);
+alter table public.entities add constraint entities_id_user_id_key UNIQUE (id, user_id);
+alter table public.entities add constraint entities_user_id_name_key UNIQUE (user_id, name);
+alter table public.notification_preferences add constraint notification_preferences_pkey PRIMARY KEY (user_id);
+alter table public.payments add constraint payments_deadline_status_before_check CHECK (((deadline_status_before IS NULL) OR (deadline_status_before = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text]))));
+alter table public.payments add constraint payments_pkey PRIMARY KEY (id);
+alter table public.reminder_events add constraint reminder_events_days_before_check CHECK ((days_before >= 0));
+alter table public.reminder_events add constraint reminder_events_pkey PRIMARY KEY (id);
+alter table public.reminder_events add constraint reminder_events_user_id_occurrence_id_due_date_days_before_key UNIQUE (user_id, occurrence_id, due_date, days_before);
+alter table public.reminder_log add constraint reminder_log_pkey PRIMARY KEY (id);
+alter table public.reminder_log add constraint reminder_log_user_id_deadline_id_remind_date_days_left_key UNIQUE (user_id, deadline_id, remind_date, days_left);
+alter table public.telegram_settings add constraint telegram_settings_pkey PRIMARY KEY (user_id);
+
+-- ---------------------------------------------------------------------
+-- Chiavi esterne
+-- ---------------------------------------------------------------------
+alter table public.attachments add constraint attachments_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE RESTRICT;
+alter table public.attachments add constraint attachments_occurrence_id_fkey FOREIGN KEY (occurrence_id) REFERENCES public.deadline_occurrences(id) ON DELETE RESTRICT;
+alter table public.attachments add constraint attachments_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES public.payments(id) ON DELETE SET NULL;
+alter table public.attachments add constraint attachments_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id);
+alter table public.deadline_occurrences add constraint deadline_occurrences_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE CASCADE;
+alter table public.deadlines add constraint deadlines_asset_id_user_id_fkey FOREIGN KEY (asset_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL;
+alter table public.deadlines add constraint deadlines_entity_id_fkey FOREIGN KEY (entity_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL (entity_id);
+alter table public.deadlines add constraint deadlines_owner_id_user_id_fkey FOREIGN KEY (owner_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL;
+alter table public.deadlines add constraint deadlines_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id);
+alter table public.entities add constraint entities_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.notification_preferences add constraint notification_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.payments add constraint payments_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE RESTRICT;
+alter table public.payments add constraint payments_generated_occurrence_id_fkey FOREIGN KEY (generated_occurrence_id) REFERENCES public.deadline_occurrences(id) ON DELETE SET NULL;
+alter table public.payments add constraint payments_occurrence_id_fkey FOREIGN KEY (occurrence_id) REFERENCES public.deadline_occurrences(id) ON DELETE RESTRICT;
+alter table public.reminder_events add constraint reminder_events_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE CASCADE;
+alter table public.reminder_events add constraint reminder_events_occurrence_id_fkey FOREIGN KEY (occurrence_id) REFERENCES public.deadline_occurrences(id) ON DELETE CASCADE;
+alter table public.reminder_events add constraint reminder_events_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.reminder_log add constraint reminder_log_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE CASCADE;
+alter table public.reminder_log add constraint reminder_log_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.telegram_settings add constraint telegram_settings_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+
+-- ---------------------------------------------------------------------
+-- Indici
+-- ---------------------------------------------------------------------
+CREATE INDEX attachments_deadline_idx ON public.attachments USING btree (deadline_id);
+CREATE INDEX attachments_occurrence_idx ON public.attachments USING btree (occurrence_id);
+CREATE INDEX attachments_payment_idx ON public.attachments USING btree (payment_id);
+CREATE INDEX attachments_user_idx ON public.attachments USING btree (user_id);
+CREATE INDEX idx_occurrences_deadline_due ON public.deadline_occurrences USING btree (deadline_id, due_date DESC);
+CREATE INDEX idx_occurrences_status_due ON public.deadline_occurrences USING btree (status, due_date);
+CREATE INDEX deadlines_entity_idx ON public.deadlines USING btree (entity_id);
+CREATE INDEX deadlines_trash_idx ON public.deadlines USING btree (user_id, deleted_at) WHERE (deleted_at IS NOT NULL);
+CREATE INDEX deadlines_user_status_due_date_idx ON public.deadlines USING btree (user_id, status, due_date);
+CREATE INDEX idx_deadlines_user_due_active ON public.deadlines USING btree (user_id, due_date, is_active);
+CREATE INDEX idx_deadlines_user_id ON public.deadlines USING btree (user_id);
+CREATE INDEX idx_payments_deadline_created_at ON public.payments USING btree (deadline_id, created_at DESC);
+CREATE INDEX idx_payments_deadline_id ON public.payments USING btree (deadline_id);
+CREATE INDEX idx_payments_occurrence_id ON public.payments USING btree (occurrence_id);
+CREATE INDEX reminder_events_user_date_idx ON public.reminder_events USING btree (user_id, remind_date DESC, id);
+CREATE INDEX idx_reminder_log_deadline_id ON public.reminder_log USING btree (deadline_id);
+CREATE INDEX idx_reminder_log_user_date ON public.reminder_log USING btree (user_id, remind_date);
+
+-- ---------------------------------------------------------------------
+-- Funzioni (trigger e RPC chiamate dall'app). Tutte SECURITY INVOKER:
+-- controllano auth.uid() e girano sotto le policy RLS dell'utente.
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.capture_payment_receipt()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if new.receipt_path is not null and new.occurrence_id is not null then
+    insert into public.attachments(user_id,deadline_id,occurrence_id,payment_id,storage_path,display_name,document_type,mime_type,size_bytes)
+    select d.user_id,new.deadline_id,new.occurrence_id,new.id,new.receipt_path,
+      right(regexp_replace(new.receipt_path,'^.*/',''),255),'receipt',o.metadata->>'mimetype',nullif(o.metadata->>'size','')::bigint
+    from public.deadlines d join storage.objects o on o.bucket_id='receipts' and o.name=new.receipt_path
+    where d.id=new.deadline_id
+    on conflict(storage_path) do nothing;
+  end if;
+  return new;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.clear_legacy_receipt_pointer()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if tg_op='DELETE' or new.storage_path is distinct from old.storage_path then
+    update public.payments set receipt_path=null where receipt_path=old.storage_path and deadline_id=old.deadline_id;
+  end if;
+  return null;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.delete_latest_payment_and_restore(p_payment_id uuid)
+ RETURNS TABLE(deleted_receipt_path text, restored_due_date date, restored_status text)
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_payment public.payments%rowtype;
+  v_deadline public.deadlines%rowtype;
+  v_latest_id uuid;
+begin
+  select p.*
+  into v_payment
+  from public.payments p
+  join public.deadlines d on d.id = p.deadline_id
+  where p.id = p_payment_id
+    and d.user_id = (select auth.uid())
+  for update of p;
+
+  if not found then
+    raise exception 'Pagamento non trovato o non autorizzato';
+  end if;
+
+  select *
+  into v_deadline
+  from public.deadlines
+  where id = v_payment.deadline_id
+    and user_id = (select auth.uid())
+  for update;
+
+  select p2.id
+  into v_latest_id
+  from public.payments p2
+  where p2.deadline_id = v_payment.deadline_id
+  order by p2.created_at desc, p2.id desc
+  limit 1;
+
+  if v_latest_id is distinct from v_payment.id then
+    raise exception 'Puoi annullare solo il pagamento più recente di questa scadenza';
+  end if;
+
+  if v_payment.occurrence_id is not null then
+    update public.deadline_occurrences
+    set status = 'open', updated_at = now()
+    where id = v_payment.occurrence_id;
+  end if;
+
+  if v_payment.generated_occurrence_id is not null then
+    if exists (
+      select 1 from public.payments
+      where occurrence_id = v_payment.generated_occurrence_id
+    ) then
+      raise exception 'La prossima occorrenza ha già un pagamento e non può essere rimossa';
+    end if;
+
+    delete from public.deadline_occurrences
+    where id = v_payment.generated_occurrence_id;
+  end if;
+
+  delete from public.payments where id = v_payment.id;
+
+  update public.deadlines
+  set
+    due_date = v_payment.deadline_due_date_before,
+    status = v_payment.deadline_status_before
+  where id = v_payment.deadline_id;
+
+  return query
+  select
+    null::text,
+    v_payment.deadline_due_date_before,
+    v_payment.deadline_status_before;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.mark_skipped_occurrence_paid(p_occurrence_id uuid, p_paid_at date, p_amount_paid numeric DEFAULT NULL::numeric, p_note text DEFAULT NULL::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_occurrence public.deadline_occurrences%rowtype;
+  v_deadline public.deadlines%rowtype;
+  v_payment_id uuid;
+begin
+  select o.*
+  into v_occurrence
+  from public.deadline_occurrences o
+  join public.deadlines d on d.id = o.deadline_id
+  where o.id = p_occurrence_id
+    and d.user_id = (select auth.uid())
+  for update of o;
+
+  if not found then
+    raise exception 'Occorrenza non trovata o non autorizzata';
+  end if;
+
+  if v_occurrence.status <> 'skipped' then
+    raise exception 'Solo una occorrenza saltata può essere corretta come pagata';
+  end if;
+
+  if exists (
+    select 1 from public.payments where occurrence_id = v_occurrence.id
+  ) then
+    raise exception 'Esiste già un pagamento per questa occorrenza';
+  end if;
+
+  select *
+  into v_deadline
+  from public.deadlines
+  where id = v_occurrence.deadline_id
+    and user_id = (select auth.uid())
+  for update;
+
+  update public.deadline_occurrences
+  set status = 'paid', updated_at = now()
+  where id = v_occurrence.id;
+
+  insert into public.payments (
+    deadline_id,
+    occurrence_id,
+    generated_occurrence_id,
+    paid_at,
+    amount_paid,
+    note,
+    receipt_path,
+    deadline_due_date_before,
+    deadline_status_before
+  )
+  values (
+    v_deadline.id,
+    v_occurrence.id,
+    null,
+    coalesce(p_paid_at, current_date),
+    p_amount_paid,
+    nullif(trim(p_note), ''),
+    null,
+    v_deadline.due_date,
+    v_deadline.status
+  )
+  returning id into v_payment_id;
+
+  return v_payment_id;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.move_deadline_to_trash(p_deadline_id uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare d public.deadlines;
+begin
+ select * into d from public.deadlines where id=p_deadline_id and user_id=auth.uid() for update;
+ if not found then raise exception 'Scadenza non trovata o accesso non consentito'; end if;
+ if d.deleted_at is not null then return d.id; end if;
+ update public.deadlines set status_before_trash=d.status, status='cancelled', is_active=false, deleted_at=now() where id=d.id;
+ return d.id;
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION public.next_deadline_date(p_due_date date, p_recurrence text, p_interval integer, p_unit text)
+ RETURNS date
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO 'public'
+AS $function$
+begin
+  if p_recurrence = 'none' then
+    return null;
+  end if;
+
+  if p_recurrence = 'custom' then
+    if p_interval is null or p_interval <= 0 or p_unit is null then
+      raise exception 'Ricorrenza personalizzata non configurata';
+    end if;
+
+    return case p_unit
+      when 'days' then p_due_date + p_interval
+      when 'weeks' then p_due_date + (p_interval * 7)
+      when 'months' then (p_due_date + make_interval(months => p_interval))::date
+      when 'years' then (p_due_date + make_interval(years => p_interval))::date
+      else null
+    end;
+  end if;
+
+  return case p_recurrence
+    when 'monthly' then (p_due_date + interval '1 month')::date
+    when 'quarterly' then (p_due_date + interval '3 months')::date
+    when 'semiannual' then (p_due_date + interval '6 months')::date
+    when 'yearly' then (p_due_date + interval '1 year')::date
+    else null
+  end;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.protect_occurrence_documents()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if exists(select 1 from public.attachments a where a.occurrence_id=old.id) then
+    raise exception 'Questa occorrenza contiene documenti. Scaricali e rimuovili prima di eliminarla o ripristinare quella precedente.';
+  end if;
+  return old;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.refresh_my_reminders()
+ RETURNS void
+ LANGUAGE sql
+ SET search_path TO 'public'
+AS $function$
+ insert into public.reminder_events(user_id,deadline_id,occurrence_id,due_date,remind_date,days_before)
+ select d.user_id,d.id,o.id,o.due_date,o.due_date-days.n,days.n
+ from public.deadlines d join public.deadline_occurrences o on o.deadline_id=d.id
+ cross join lateral (select distinct unnest(d.reminder_days) as n) days
+ where d.user_id=auth.uid() and d.deleted_at is null and d.status='open' and d.is_active
+ and o.status='open' and days.n>=0
+ and o.due_date-days.n between (now() at time zone 'Europe/Rome')::date-30 and (now() at time zone 'Europe/Rome')::date
+ on conflict(user_id,occurrence_id,due_date,days_before) do nothing;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.register_payment_atomic(p_deadline_id uuid, p_paid_at date, p_amount_paid numeric DEFAULT NULL::numeric, p_note text DEFAULT NULL::text, p_receipt_path text DEFAULT NULL::text)
+ RETURNS TABLE(payment_id uuid, occurrence_id uuid, next_occurrence_id uuid, next_due_date date, deadline_status text)
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_deadline public.deadlines%rowtype;
+  v_occurrence public.deadline_occurrences%rowtype;
+  v_payment_id uuid;
+  v_next_occurrence_id uuid;
+  v_next_due_date date;
+  v_next_status text;
+begin
+  select *
+  into v_deadline
+  from public.deadlines
+  where id = p_deadline_id
+    and user_id = (select auth.uid())
+  for update;
+
+  if not found then
+    raise exception 'Scadenza non trovata o non autorizzata';
+  end if;
+
+  if v_deadline.status <> 'open' then
+    raise exception 'La scadenza non è aperta';
+  end if;
+
+  select *
+  into v_occurrence
+  from public.deadline_occurrences
+  where deadline_id = v_deadline.id
+    and status = 'open'
+    and due_date = v_deadline.due_date
+  order by created_at desc
+  limit 1
+  for update;
+
+  if not found then
+    insert into public.deadline_occurrences(deadline_id, due_date, status)
+    values (v_deadline.id, v_deadline.due_date, 'open')
+    returning * into v_occurrence;
+  end if;
+
+  v_next_due_date := public.next_deadline_date(
+    v_occurrence.due_date,
+    v_deadline.recurrence,
+    v_deadline.recurrence_interval,
+    v_deadline.recurrence_unit
+  );
+
+  update public.deadline_occurrences
+  set status = 'paid', updated_at = now()
+  where id = v_occurrence.id;
+
+  if v_next_due_date is null then
+    v_next_status := 'paid';
+  else
+    v_next_status := 'open';
+
+    insert into public.deadline_occurrences(deadline_id, due_date, status)
+    values (v_deadline.id, v_next_due_date, 'open')
+    on conflict (deadline_id, due_date)
+    do update set status = 'open', updated_at = now()
+    returning id into v_next_occurrence_id;
+  end if;
+
+  insert into public.payments (
+    deadline_id,
+    occurrence_id,
+    generated_occurrence_id,
+    paid_at,
+    amount_paid,
+    note,
+    receipt_path,
+    deadline_due_date_before,
+    deadline_status_before
+  )
+  values (
+    v_deadline.id,
+    v_occurrence.id,
+    v_next_occurrence_id,
+    coalesce(p_paid_at, current_date),
+    p_amount_paid,
+    nullif(trim(p_note), ''),
+    p_receipt_path,
+    v_deadline.due_date,
+    v_deadline.status
+  )
+  returning id into v_payment_id;
+
+  update public.deadlines
+  set
+    due_date = coalesce(v_next_due_date, due_date),
+    status = v_next_status
+  where id = v_deadline.id;
+
+  return query
+  select
+    v_payment_id,
+    v_occurrence.id,
+    v_next_occurrence_id,
+    v_next_due_date,
+    v_next_status;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.restore_deadline_from_trash(p_deadline_id uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare d public.deadlines;
+begin
+ select * into d from public.deadlines where id=p_deadline_id and user_id=auth.uid() for update;
+ if not found then raise exception 'Scadenza non trovata o accesso non consentito'; end if;
+ if d.deleted_at is null then return d.id; end if;
+ update public.deadlines set status=d.status_before_trash, is_active=(d.status_before_trash='open'), status_before_trash=null, deleted_at=null where id=d.id;
+ return d.id;
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION public.restore_skipped_occurrence(p_occurrence_id uuid)
+ RETURNS TABLE(restored_occurrence_id uuid, removed_occurrence_id uuid, restored_due_date date)
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_occurrence public.deadline_occurrences%rowtype;
+  v_deadline public.deadlines%rowtype;
+  v_next_due_date date;
+  v_next_occurrence public.deadline_occurrences%rowtype;
+begin
+  select o.*
+  into v_occurrence
+  from public.deadline_occurrences o
+  join public.deadlines d on d.id = o.deadline_id
+  where o.id = p_occurrence_id
+    and d.user_id = (select auth.uid())
+  for update of o;
+
+  if not found then
+    raise exception 'Occorrenza non trovata o non autorizzata';
+  end if;
+
+  if v_occurrence.status <> 'skipped' then
+    raise exception 'Solo una occorrenza saltata può essere ripristinata';
+  end if;
+
+  select *
+  into v_deadline
+  from public.deadlines
+  where id = v_occurrence.deadline_id
+    and user_id = (select auth.uid())
+  for update;
+
+  v_next_due_date := public.next_deadline_date(
+    v_occurrence.due_date,
+    v_deadline.recurrence,
+    v_deadline.recurrence_interval,
+    v_deadline.recurrence_unit
+  );
+
+  if v_next_due_date is null then
+    raise exception 'Impossibile determinare l''occorrenza successiva';
+  end if;
+
+  select *
+  into v_next_occurrence
+  from public.deadline_occurrences
+  where deadline_id = v_occurrence.deadline_id
+    and due_date = v_next_due_date
+  for update;
+
+  if not found then
+    raise exception 'L''occorrenza successiva non è più disponibile per il ripristino';
+  end if;
+
+  if v_next_occurrence.status <> 'open'
+     or v_deadline.status <> 'open'
+     or v_deadline.due_date <> v_next_due_date then
+    raise exception 'Puoi ripristinare solo l''ultima occorrenza saltata, prima di gestire quella successiva';
+  end if;
+
+  if exists (
+    select 1
+    from public.payments
+    where occurrence_id = v_next_occurrence.id
+  ) then
+    raise exception 'L''occorrenza successiva ha già un pagamento e non può essere rimossa';
+  end if;
+
+  delete from public.deadline_occurrences
+  where id = v_next_occurrence.id;
+
+  update public.deadline_occurrences
+  set status = 'open', updated_at = now()
+  where id = v_occurrence.id;
+
+  update public.deadlines
+  set due_date = v_occurrence.due_date,
+      status = 'open'
+  where id = v_deadline.id;
+
+  return query
+  select v_occurrence.id, v_next_occurrence.id, v_occurrence.due_date;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.skip_current_occurrence(p_deadline_id uuid)
+ RETURNS TABLE(skipped_occurrence_id uuid, next_occurrence_id uuid, next_due_date date)
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_deadline public.deadlines%rowtype;
+  v_occurrence public.deadline_occurrences%rowtype;
+  v_next_due_date date;
+  v_next_occurrence_id uuid;
+begin
+  select *
+  into v_deadline
+  from public.deadlines
+  where id = p_deadline_id
+    and user_id = (select auth.uid())
+  for update;
+
+  if not found then
+    raise exception 'Scadenza non trovata o non autorizzata';
+  end if;
+
+  if v_deadline.status <> 'open' then
+    raise exception 'La scadenza non è aperta';
+  end if;
+
+  if v_deadline.recurrence = 'none' then
+    raise exception 'Una scadenza una tantum non può essere saltata';
+  end if;
+
+  select *
+  into v_occurrence
+  from public.deadline_occurrences
+  where deadline_id = v_deadline.id
+    and status = 'open'
+    and due_date = v_deadline.due_date
+  order by created_at desc
+  limit 1
+  for update;
+
+  if not found then
+    raise exception 'Occorrenza corrente non trovata';
+  end if;
+
+  v_next_due_date := public.next_deadline_date(
+    v_occurrence.due_date,
+    v_deadline.recurrence,
+    v_deadline.recurrence_interval,
+    v_deadline.recurrence_unit
+  );
+
+  if v_next_due_date is null then
+    raise exception 'Impossibile calcolare la prossima occorrenza';
+  end if;
+
+  update public.deadline_occurrences
+  set status = 'skipped', updated_at = now()
+  where id = v_occurrence.id;
+
+  insert into public.deadline_occurrences(deadline_id, due_date, status)
+  values (v_deadline.id, v_next_due_date, 'open')
+  on conflict (deadline_id, due_date)
+  do update set status = 'open', updated_at = now()
+  returning id into v_next_occurrence_id;
+
+  update public.deadlines
+  set due_date = v_next_due_date, status = 'open'
+  where id = v_deadline.id;
+
+  return query select v_occurrence.id, v_next_occurrence_id, v_next_due_date;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.sync_deadline_occurrence_on_write()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_occurrence_id uuid;
+begin
+  if tg_op = 'UPDATE' then
+    if new.deleted_at is distinct from old.deleted_at then return new; end if;
+  end if;
+  if tg_op = 'INSERT' then
+    insert into public.deadline_occurrences(deadline_id, due_date, status)
+    values (
+      new.id,
+      new.due_date,
+      case
+        when new.status = 'paid' then 'paid'
+        when new.status in ('cancelled','not_applicable') then 'cancelled'
+        else 'open'
+      end
+    )
+    on conflict (deadline_id, due_date) do nothing;
+    return new;
+  end if;
+
+  if new.due_date is distinct from old.due_date and new.status = 'open' then
+    select id into v_occurrence_id
+    from public.deadline_occurrences
+    where deadline_id = new.id and status = 'open'
+    order by due_date desc, created_at desc
+    limit 1;
+
+    if v_occurrence_id is not null then
+      update public.deadline_occurrences
+      set due_date = new.due_date, updated_at = now()
+      where id = v_occurrence_id
+        and not exists (
+          select 1 from public.deadline_occurrences x
+          where x.deadline_id = new.id
+            and x.due_date = new.due_date
+            and x.id <> v_occurrence_id
+        );
+    else
+      insert into public.deadline_occurrences(deadline_id, due_date, status)
+      values (new.id, new.due_date, 'open')
+      on conflict (deadline_id, due_date) do nothing;
+    end if;
+  end if;
+
+  if new.status in ('cancelled','not_applicable')
+     and old.status = 'open' then
+    update public.deadline_occurrences
+    set status = 'cancelled', updated_at = now()
+    where deadline_id = new.id and status = 'open';
+  elsif new.status = 'open'
+     and old.status in ('cancelled','not_applicable') then
+    update public.deadline_occurrences
+    set status = 'open', updated_at = now()
+    where id = (
+      select id from public.deadline_occurrences
+      where deadline_id = new.id and status = 'cancelled'
+      order by due_date desc, created_at desc
+      limit 1
+    );
+  end if;
+
+  return new;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.sync_deadline_status_and_active()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+begin
+  if tg_op = 'INSERT' then
+    if new.status is null then
+      new.status := case when coalesce(new.is_active, true) then 'open' else 'cancelled' end;
+    end if;
+    new.is_active := (new.status = 'open');
+    return new;
+  end if;
+
+  if new.status is distinct from old.status then
+    new.is_active := (new.status = 'open');
+  elsif new.is_active is distinct from old.is_active then
+    if new.is_active then
+      new.status := 'open';
+    else
+      new.status := case
+        when exists (
+          select 1 from public.payments p where p.deadline_id = new.id
+        ) then 'paid'
+        else 'cancelled'
+      end;
+    end if;
+  end if;
+
+  return new;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.update_payment_atomic(p_payment_id uuid, p_paid_at date, p_amount_paid numeric DEFAULT NULL::numeric, p_note text DEFAULT NULL::text, p_receipt_path text DEFAULT NULL::text)
+ RETURNS payments
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_payment public.payments%rowtype;
+begin
+  select p.*
+  into v_payment
+  from public.payments p
+  join public.deadlines d on d.id = p.deadline_id
+  where p.id = p_payment_id
+    and d.user_id = (select auth.uid())
+  for update of p;
+
+  if not found then
+    raise exception 'Pagamento non trovato o non autorizzato';
+  end if;
+
+  update public.payments
+  set
+    paid_at = coalesce(p_paid_at, paid_at),
+    amount_paid = p_amount_paid,
+    note = nullif(trim(p_note), ''),
+    receipt_path = p_receipt_path,
+    updated_at = now()
+  where id = p_payment_id
+  returning * into v_payment;
+
+  return v_payment;
+end;
+$function$
+;
+
+CREATE OR REPLACE FUNCTION public.validate_attachment()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if tg_op = 'UPDATE' then
+    if new.user_id <> old.user_id or new.deadline_id <> old.deadline_id or new.occurrence_id <> old.occurrence_id then
+      raise exception 'Il proprietario e l’occorrenza del documento non possono essere cambiati';
+    end if;
+    new.created_at := old.created_at;
+  end if;
+  if not exists (select 1 from public.deadlines d join public.deadline_occurrences o on o.deadline_id=d.id
+    where d.id=new.deadline_id and d.user_id=new.user_id and o.id=new.occurrence_id) then
+    raise exception 'Occorrenza non trovata o non autorizzata';
+  end if;
+  if new.payment_id is not null and not exists (select 1 from public.payments p
+    where p.id=new.payment_id and p.deadline_id=new.deadline_id and p.occurrence_id=new.occurrence_id) then
+    raise exception 'Il pagamento non appartiene a questa occorrenza';
+  end if;
+  if tg_op='INSERT' or new.storage_path is distinct from old.storage_path then
+    if not exists (select 1 from storage.objects o where o.bucket_id='receipts' and o.name=new.storage_path) then
+      raise exception 'File non trovato nello storage privato';
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$function$
+;
+
+-- ---------------------------------------------------------------------
+-- Vista dei promemoria in-app ancora validi
+-- ---------------------------------------------------------------------
+create view public.active_reminders with (security_invoker = true) as
+ SELECT e.id,
+    e.user_id,
+    e.deadline_id,
+    e.occurrence_id,
+    e.due_date,
+    e.remind_date,
+    e.days_before,
+    e.created_at,
+    e.read_at,
+    d.title,
+    d.category
+   FROM reminder_events e
+     JOIN deadlines d ON d.id = e.deadline_id
+     JOIN deadline_occurrences o ON o.id = e.occurrence_id
+  WHERE d.deleted_at IS NULL AND d.status = 'open'::text AND d.is_active AND o.status = 'open'::text AND o.due_date = e.due_date AND (e.days_before = ANY (d.reminder_days));
+
+-- ---------------------------------------------------------------------
+-- Trigger
+-- ---------------------------------------------------------------------
+CREATE TRIGGER clear_legacy_receipt_pointer AFTER DELETE OR UPDATE ON public.attachments FOR EACH ROW EXECUTE FUNCTION public.clear_legacy_receipt_pointer();
+CREATE TRIGGER validate_attachment BEFORE INSERT OR UPDATE ON public.attachments FOR EACH ROW EXECUTE FUNCTION public.validate_attachment();
+CREATE TRIGGER protect_occurrence_documents BEFORE DELETE ON public.deadline_occurrences FOR EACH ROW EXECUTE FUNCTION public.protect_occurrence_documents();
+CREATE TRIGGER trg_sync_deadline_occurrence_on_write AFTER INSERT OR UPDATE OF due_date, status ON public.deadlines FOR EACH ROW EXECUTE FUNCTION public.sync_deadline_occurrence_on_write();
+CREATE TRIGGER trg_sync_deadline_status_and_active BEFORE INSERT OR UPDATE OF status, is_active ON public.deadlines FOR EACH ROW EXECUTE FUNCTION public.sync_deadline_status_and_active();
+CREATE TRIGGER capture_payment_receipt AFTER INSERT ON public.payments FOR EACH ROW EXECUTE FUNCTION public.capture_payment_receipt();
+
+-- ---------------------------------------------------------------------
+-- Row Level Security
+-- ---------------------------------------------------------------------
+alter table public.attachments enable row level security;
+alter table public.deadline_occurrences enable row level security;
+alter table public.deadlines enable row level security;
+alter table public.entities enable row level security;
+alter table public.notification_preferences enable row level security;
+alter table public.payments enable row level security;
+alter table public.reminder_events enable row level security;
+alter table public.reminder_log enable row level security;
+alter table public.telegram_settings enable row level security;
+
+create policy attachments_delete_own on public.attachments for delete to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy attachments_insert_own on public.attachments for insert to authenticated
+  with check ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy attachments_select_own on public.attachments for select to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy attachments_update_own on public.attachments for update to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)))
+  with check ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy occurrences_delete_own on public.deadline_occurrences for delete to authenticated
+  using ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = deadline_occurrences.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy occurrences_insert_own on public.deadline_occurrences for insert to authenticated
+  with check ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = deadline_occurrences.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy occurrences_select_own on public.deadline_occurrences for select to authenticated
+  using ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = deadline_occurrences.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy occurrences_update_own on public.deadline_occurrences for update to authenticated
+  using ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = deadline_occurrences.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))))
+  with check ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = deadline_occurrences.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy deadlines_delete_own on public.deadlines for delete to authenticated
+  using ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy deadlines_insert_own on public.deadlines for insert to authenticated
+  with check ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy deadlines_select_own on public.deadlines for select to authenticated
+  using ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy deadlines_update_own on public.deadlines for update to authenticated
+  using ((( SELECT auth.uid() AS uid) = user_id))
+  with check ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy entities_deadline_link_own on public.entities for select to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy entities_delete_own on public.entities for delete to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy entities_insert_own on public.entities for insert to authenticated
+  with check ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy entities_select_own on public.entities for select to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy entities_update_own on public.entities for update to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)))
+  with check ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy preferences_own on public.notification_preferences for all to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)))
+  with check ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy payments_delete_own on public.payments for delete to authenticated
+  using ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = payments.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy payments_insert_own on public.payments for insert to authenticated
+  with check ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = payments.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy payments_select_own on public.payments for select to authenticated
+  using ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = payments.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy payments_update_own on public.payments for update to authenticated
+  using ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = payments.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))))
+  with check ((EXISTS ( SELECT 1
+   FROM deadlines d
+  WHERE ((d.id = payments.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid))))));
+
+create policy reminder_events_own_insert on public.reminder_events for insert to authenticated
+  with check (((user_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM (deadlines d
+     JOIN deadline_occurrences o ON ((o.deadline_id = d.id)))
+  WHERE ((d.id = reminder_events.deadline_id) AND (d.user_id = ( SELECT auth.uid() AS uid)) AND (o.id = reminder_events.occurrence_id) AND (o.due_date = reminder_events.due_date) AND (d.deleted_at IS NULL) AND (d.status = 'open'::text) AND (o.status = 'open'::text) AND (reminder_events.days_before = ANY (d.reminder_days)) AND (reminder_events.remind_date = (reminder_events.due_date - reminder_events.days_before)) AND ((reminder_events.remind_date >= (((now() AT TIME ZONE 'Europe/Rome'::text))::date - 30)) AND (reminder_events.remind_date <= ((now() AT TIME ZONE 'Europe/Rome'::text))::date)))))));
+
+create policy reminder_events_own_select on public.reminder_events for select to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy reminder_events_own_update on public.reminder_events for update to authenticated
+  using ((user_id = ( SELECT auth.uid() AS uid)))
+  with check ((user_id = ( SELECT auth.uid() AS uid)));
+
+create policy reminder_log_select_own on public.reminder_log for select to authenticated
+  using ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy tg_insert_own on public.telegram_settings for insert to authenticated
+  with check ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy tg_select_own on public.telegram_settings for select to authenticated
+  using ((( SELECT auth.uid() AS uid) = user_id));
+
+create policy tg_update_own on public.telegram_settings for update to authenticated
+  using ((( SELECT auth.uid() AS uid) = user_id))
+  with check ((( SELECT auth.uid() AS uid) = user_id));
+
+-- ---------------------------------------------------------------------
+-- Permessi sulle tabelle (Supabase concede tutto ad anon e authenticated
+-- per default: qui si riporta lo stato effettivo di produzione)
+-- ---------------------------------------------------------------------
+revoke all on all tables in schema public from anon;
+
+-- Le scadenze non si cancellano mai in modo definitivo: solo cestino via RPC.
+revoke delete, references, trigger, truncate on public.deadlines from authenticated;
+revoke references, trigger, truncate on public.payments from authenticated;
+revoke update, delete, references, trigger, truncate on public.reminder_events from authenticated;
+revoke insert, update, delete, references, trigger, truncate on public.reminder_log from authenticated;
+revoke delete, references, trigger, truncate on public.telegram_settings from authenticated;
+
+-- ---------------------------------------------------------------------
+-- Permessi sulle funzioni: queste sono riservate agli utenti autenticati
+-- (le altre mantengono il default di Postgres, eseguibili da PUBLIC, e
+-- comunque falliscono senza auth.uid()).
+-- ---------------------------------------------------------------------
+revoke execute on function public.capture_payment_receipt() from public, anon;
+revoke execute on function public.clear_legacy_receipt_pointer() from public, anon;
+revoke execute on function public.move_deadline_to_trash(uuid) from public, anon;
+revoke execute on function public.protect_occurrence_documents() from public, anon;
+revoke execute on function public.refresh_my_reminders() from public, anon;
+revoke execute on function public.restore_deadline_from_trash(uuid) from public, anon;
+revoke execute on function public.validate_attachment() from public, anon;
+grant execute on function public.capture_payment_receipt() to authenticated, service_role;
+grant execute on function public.clear_legacy_receipt_pointer() to authenticated, service_role;
+grant execute on function public.move_deadline_to_trash(uuid) to authenticated, service_role;
+grant execute on function public.protect_occurrence_documents() to authenticated, service_role;
+grant execute on function public.refresh_my_reminders() to authenticated, service_role;
+grant execute on function public.restore_deadline_from_trash(uuid) to authenticated, service_role;
+grant execute on function public.validate_attachment() to authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+-- Storage: bucket privato per ricevute e documenti
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('receipts', 'receipts', false, 10485760, array['application/pdf', 'image/jpeg', 'image/png'])
+on conflict (id) do nothing;
+
+create policy "Users can upload own receipts"
+on storage.objects for insert
+to authenticated
+with check (
+  bucket_id = 'receipts'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+
+create policy "Users can read own receipts"
+on storage.objects for select
+to authenticated
+using (
+  bucket_id = 'receipts'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+
+create policy "Users can delete own receipts"
+on storage.objects for delete
+to authenticated
+using (
+  bucket_id = 'receipts'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+
+-- ---------------------------------------------------------------------
+-- Promemoria Telegram giornaliero (09:00 UTC = 10:00 ora italiana, 11:00
+-- con l'ora legale). Prima di eseguire questa parte sostituire:
+--   <PROJECT_REF>  → riferimento del nuovo progetto Supabase
+--   <ANON_KEY>     → chiave anon (o publishable) del nuovo progetto
+-- e pubblicare la Edge Function telegram-reminders (vedi README).
+-- ---------------------------------------------------------------------
+select cron.schedule(
+  'telegram-reminders-daily-9',
+  '0 9 * * *',
+  $cron$
+    select net.http_post(
+      url := 'https://<PROJECT_REF>.functions.supabase.co/telegram-reminders',
+      headers := '{"Content-Type":"application/json","Authorization":"Bearer <ANON_KEY>"}'::jsonb,
+      body := '{}'::jsonb
+    );
+  $cron$
+);
