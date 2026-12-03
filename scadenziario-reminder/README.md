@@ -63,6 +63,41 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 - storico pagamenti;
 - manifest PWA installabile.
 
-## Nota
+## Ricorrenze
 
-La funzione che calcola automaticamente la prossima scadenza dopo il pagamento non è ancora inclusa. La ricorrenza viene registrata, ma l'avanzamento automatico sarà aggiunto in una fase successiva.
+Quando si registra il pagamento di una scadenza ricorrente, la funzione `register_payment_atomic` segna come pagata l'occorrenza corrente e crea la successiva (mensile, trimestrale, semestrale, annuale o personalizzata). L'ultimo pagamento si può annullare e la scadenza torna alla data precedente.
+
+## Struttura del backend
+
+```
+supabase/
+  schema.sql            istantanea completa del database (tabelle, RLS, funzioni, trigger, permessi, storage, job)
+  migrations/           modifiche successive al blocco 4, in ordine
+  functions/
+    telegram-reminders/ promemoria Telegram giornaliero (chiamato dal job pianificato)
+    telegram-test/      invia un messaggio di prova per verificare il collegamento
+  storage_policies.sql  solo le policy del bucket receipts (già incluse in schema.sql)
+```
+
+Ogni modifica al database va fatta con una nuova migrazione **e** riportata in `schema.sql`, così l'istantanea resta allineata.
+
+## Come ricreare il progetto
+
+Serve solo se il progetto Supabase va ricostruito da zero (nuovo progetto, progetto perso o cancellato).
+
+1. **Nuovo progetto Supabase** nella regione `eu-central-1`. In *Database → Extensions* attivare `pg_cron` e `pg_net`.
+2. **Schema.** Aprire `supabase/schema.sql`, sostituire nell'ultima sezione `<PROJECT_REF>` e `<ANON_KEY>` con i valori del nuovo progetto (*Project Settings → API*), poi eseguirlo nel SQL Editor. Crea tabelle, regole RLS, funzioni, trigger, permessi, bucket `receipts` e job delle 10.
+3. **Segreti delle Edge Functions.** In *Edge Functions → Secrets* aggiungere `TELEGRAM_BOT_TOKEN` (token del bot ottenuto da @BotFather). `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sono già disponibili in automatico.
+4. **Edge Functions.** Con la Supabase CLI:
+   ```bash
+   supabase login
+   supabase link --project-ref <PROJECT_REF>
+   supabase functions deploy telegram-reminders
+   supabase functions deploy telegram-test
+   ```
+   In alternativa si possono creare dal pannello incollando i due `index.ts`.
+5. **Auth.** In *Authentication → URL Configuration* impostare il dominio Vercel come Site URL e aggiungere `https://<dominio>/reset-password` tra i Redirect URL. Creare il proprio utente.
+6. **Telegram.** Inserire una riga in `telegram_settings` con il proprio `user_id` e il `chat_id` Telegram, poi chiamare `telegram-test` per verificare il collegamento.
+7. **Vercel.** Aggiornare `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` con i valori del nuovo progetto e rifare il deploy.
+
+I dati (scadenze, pagamenti, file nel bucket) non sono nel repository: per conservarli servono un backup del database e una copia del bucket `receipts`.
