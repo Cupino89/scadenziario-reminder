@@ -64,6 +64,10 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 - riepilogo di spese e previsioni;
 - manifest PWA installabile.
 
+## Promemoria
+
+Nel modulo della scadenza gli anticipi si scelgono con pulsanti: 90, 60, 30, 14, 7, 3, 1 giorni e il giorno stesso, più un valore personalizzato da 0 a 365 giorni. Al massimo 10 anticipi; nessuna selezione significa nessun promemoria. Le stesse regole sono controllate dal database (vincolo `deadlines_reminder_days_check`, migrazione `20261214135942`). Logica in `src/lib/reminderDays.ts`, test: `tests/reminder-days.test.cjs`.
+
 ## Ricorrenze
 
 Quando si registra il pagamento di una scadenza ricorrente, la funzione `register_payment_atomic` segna come pagata l'occorrenza corrente e crea la successiva (mensile, trimestrale, semestrale, annuale o personalizzata). L'ultimo pagamento si può annullare e la scadenza torna alla data precedente.
