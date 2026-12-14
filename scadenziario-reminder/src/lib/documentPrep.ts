@@ -1,17 +1,21 @@
 // Preparazione nel browser di una foto o di un PDF da far leggere all'AI.
 // Le foto vengono ridotte e compresse sul telefono: più veloci da inviare e meno costose da leggere.
+// Per l'archivio si salva una seconda copia più definita (2.400 pixel), non la foto originale da diversi MB.
 // Le funzioni pure (fitWithin, bytesToBase64, pickAttachment) sono testate in tests/document-prep.test.cjs.
 
 export const AI_MAX_SIDE = 1600;
 export const AI_JPEG_QUALITY = 0.82;
 export const AI_MAX_PDF_BYTES = 3 * 1024 * 1024;
-const ARCHIVE_TYPES = ["application/pdf", "image/jpeg", "image/png"];
-const ARCHIVE_MAX_BYTES = 10 * 1024 * 1024;
+export const ARCHIVE_MAX_SIDE = 2400;
+export const ARCHIVE_JPEG_QUALITY = 0.85;
+/** Foto già leggere (es. screenshot) si archiviano così come sono. */
+export const KEEP_ORIGINAL_MAX_BYTES = 1.5 * 1024 * 1024;
+const IMAGE_ARCHIVE_TYPES = ["image/jpeg", "image/png"];
 
 export type PreparedDocument = {
   media_type: "image/jpeg" | "application/pdf";
   data: string; // base64 da inviare all'AI
-  /** File da allegare alla scadenza quando si salva: l'originale se il deposito lo accetta, altrimenti la copia compressa. */
+  /** File da allegare alla scadenza quando si salva: PDF originale, foto in copia d'archivio (salvo foto già leggere). */
   attachFile: File;
   name: string;
 };
@@ -34,9 +38,28 @@ export function isPdf(file: { type: string; name: string }) {
   return file.type === "application/pdf" || (!file.type && /\.pdf$/i.test(file.name));
 }
 
-/** Allegato da archiviare: l'originale se PDF/JPG/PNG fino a 10 MB, altrimenti la copia compressa. */
-export function pickAttachment<T extends { type: string; size: number }>(original: T, compressed: T): T {
-  return ARCHIVE_TYPES.includes(original.type) && original.size > 0 && original.size <= ARCHIVE_MAX_BYTES ? original : compressed;
+/**
+ * Foto da archiviare: l'originale solo se è JPG/PNG e già leggera (fino a 1,5 MB),
+ * altrimenti la copia d'archivio a 2.400 pixel. Mai la più pesante delle due senza motivo.
+ */
+export function pickAttachment<T extends { type: string; size: number }>(original: T, archive: T): T {
+  const originalOk = IMAGE_ARCHIVE_TYPES.includes(original.type) && original.size > 0;
+  if (originalOk && (original.size <= KEEP_ORIGINAL_MAX_BYTES || original.size <= archive.size)) return original;
+  return archive;
+}
+
+function drawJpeg(source: CanvasImageSource, width: number, height: number, maxSide: number, quality: number): Promise<Blob> {
+  const size = fitWithin(width, height, maxSide);
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return Promise.reject(new Error("Il browser non riesce a preparare la foto."));
+  ctx.fillStyle = "#ffffff"; // sfondo bianco per i PNG trasparenti
+  ctx.fillRect(0, 0, size.width, size.height);
+  ctx.drawImage(source, 0, 0, size.width, size.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Il browser non riesce a preparare la foto."))), "image/jpeg", quality));
 }
 
 async function loadBitmap(file: File): Promise<ImageBitmap | HTMLImageElement> {
@@ -77,24 +100,20 @@ export async function prepareDocument(file: File): Promise<PreparedDocument> {
   }
   const w = "naturalWidth" in source ? source.naturalWidth : source.width;
   const h = "naturalHeight" in source ? source.naturalHeight : source.height;
-  const size = fitWithin(w, h);
-  const canvas = document.createElement("canvas");
-  canvas.width = size.width;
-  canvas.height = size.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Il browser non riesce a preparare la foto.");
-  ctx.fillStyle = "#ffffff"; // sfondo bianco per i PNG trasparenti
-  ctx.fillRect(0, 0, size.width, size.height);
-  ctx.drawImage(source, 0, 0, size.width, size.height);
-  if ("close" in source) source.close();
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", AI_JPEG_QUALITY));
-  if (!blob) throw new Error("Il browser non riesce a preparare la foto.");
+  let forAi: Blob;
+  let forArchive: Blob;
+  try {
+    forAi = await drawJpeg(source, w, h, AI_MAX_SIDE, AI_JPEG_QUALITY);
+    forArchive = await drawJpeg(source, w, h, ARCHIVE_MAX_SIDE, ARCHIVE_JPEG_QUALITY);
+  } finally {
+    if ("close" in source) source.close();
+  }
   const baseName = file.name.replace(/\.[^.]+$/, "") || "foto";
-  const compressed = new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+  const archive = new File([forArchive], `${baseName}.jpg`, { type: "image/jpeg" });
   return {
     media_type: "image/jpeg",
-    data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
-    attachFile: pickAttachment(file, compressed),
-    name: file.name || compressed.name,
+    data: bytesToBase64(new Uint8Array(await forAi.arrayBuffer())),
+    attachFile: pickAttachment(file, archive),
+    name: file.name || archive.name,
   };
 }

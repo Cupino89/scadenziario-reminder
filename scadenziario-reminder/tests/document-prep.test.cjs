@@ -19,12 +19,16 @@ assert.equal(d.isPdf({ type: "application/pdf", name: "x" }), true);
 assert.equal(d.isPdf({ type: "", name: "Bolletta.PDF" }), true);
 assert.equal(d.isPdf({ type: "image/jpeg", name: "x.pdf" }), false, "conta il tipo dichiarato se presente");
 
-const small = { type: "image/jpeg", size: 2_000_000 };
-const comp = { type: "image/jpeg", size: 300_000 };
-assert.equal(d.pickAttachment(small, comp), small, "originale JPG: si archivia l'originale");
-assert.equal(d.pickAttachment({ type: "image/png", size: 5_000_000 }, comp).type, "image/png");
-assert.equal(d.pickAttachment({ type: "image/webp", size: 500_000 }, comp), comp, "WEBP non ammesso nel deposito: copia compressa");
-assert.equal(d.pickAttachment({ type: "image/heic", size: 500_000 }, comp), comp);
-assert.equal(d.pickAttachment({ type: "image/jpeg", size: 12_000_000 }, comp), comp, "oltre 10 MB: copia compressa");
+const archive = { type: "image/jpeg", size: 700_000 };
+assert.equal(d.pickAttachment({ type: "image/jpeg", size: 6_000_000 }, archive), archive, "foto del telefono da 6 MB: si archivia la copia a 2.400 px");
+assert.equal(d.pickAttachment({ type: "image/png", size: 4_000_000 }, archive), archive);
+const light = { type: "image/jpeg", size: 1_200_000 };
+assert.equal(d.pickAttachment(light, archive), light, "foto già leggera: resta l'originale");
+const tiny = { type: "image/png", size: 400_000 };
+assert.equal(d.pickAttachment(tiny, { type: "image/jpeg", size: 600_000 }), tiny, "mai una copia più pesante dell'originale");
+assert.equal(d.pickAttachment({ type: "image/webp", size: 500_000 }, archive), archive, "WEBP non ammesso nel deposito");
+assert.equal(d.pickAttachment({ type: "image/heic", size: 300_000 }, archive), archive);
+assert.equal(d.ARCHIVE_MAX_SIDE, 2400);
+assert.deepEqual(d.fitWithin(4000, 3000, d.ARCHIVE_MAX_SIDE), { width: 2400, height: 1800 });
 
-console.log("PASS: riduzione delle foto, base64 a blocchi, riconoscimento PDF, scelta dell'allegato da archiviare");
+console.log("PASS: riduzione delle foto, base64 a blocchi, riconoscimento PDF, copia d'archivio a 2.400 pixel");
