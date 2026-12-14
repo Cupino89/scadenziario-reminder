@@ -5,7 +5,7 @@
 -- migrazione 20261203161722_revoke_anon_occurrences; aggiornato il
 -- 2026-12-14 con le migrazioni delle notifiche push (20261214083359,
 -- 20261214083748, 20261214083942), del calendario (20261214093932) e del giorno di
--- riferimento delle ricorrenze (20261214103825).
+-- riferimento delle ricorrenze (20261214103825) e dell'orario dei promemoria (20261214105756).
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -92,7 +92,8 @@ create table public.entities (
 
 create table public.notification_preferences (
   user_id uuid not null,
-  show_banner boolean default true not null
+  show_banner boolean default true not null,
+  push_hour smallint default 10 not null
 );
 
 create table public.payments (
@@ -162,6 +163,7 @@ alter table public.entities add constraint entities_name_check CHECK (((length(T
 alter table public.entities add constraint entities_pkey PRIMARY KEY (id);
 alter table public.entities add constraint entities_id_user_id_key UNIQUE (id, user_id);
 alter table public.entities add constraint entities_user_id_name_key UNIQUE (user_id, name);
+alter table public.notification_preferences add constraint notification_preferences_push_hour_check CHECK (((push_hour >= 0) AND (push_hour <= 23)));
 alter table public.notification_preferences add constraint notification_preferences_pkey PRIMARY KEY (user_id);
 alter table public.payments add constraint payments_deadline_status_before_check CHECK (((deadline_status_before IS NULL) OR (deadline_status_before = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text]))));
 alter table public.payments add constraint payments_pkey PRIMARY KEY (id);
@@ -1235,9 +1237,12 @@ returns integer language sql security invoker set search_path = '' as $$
   select count(*)::integer from ins;
 $$;
 
--- Notifiche da inviare: promemoria di oggi o di ieri (recupero se il job salta un giorno),
--- ancora validi, per ogni dispositivo dell'utente che non le ha già ricevute.
-create function public.pending_push_deliveries(p_today date default (now() at time zone 'Europe/Rome')::date)
+-- Notifiche da inviare: promemoria di oggi all'orario scelto dall'utente (o già passato), più quelli
+-- di ieri non consegnati; esclusi i dispositivi con 5 tentativi falliti per lo stesso promemoria.
+create function public.pending_push_deliveries(
+  p_today date default (now() at time zone 'Europe/Rome')::date,
+  p_hour integer default extract(hour from (now() at time zone 'Europe/Rome'))::integer
+)
 returns table(event_id uuid, subscription_id uuid, endpoint text, p256dh text, auth text,
               deadline_id uuid, title text, due_date date, days_left integer)
 language sql stable security invoker set search_path = '' as $$
@@ -1246,12 +1251,15 @@ language sql stable security invoker set search_path = '' as $$
   join public.deadlines d on d.id = e.deadline_id
   join public.deadline_occurrences o on o.id = e.occurrence_id
   join public.push_subscriptions s on s.user_id = e.user_id
+  left join public.notification_preferences np on np.user_id = e.user_id
   where e.remind_date between p_today - 1 and p_today
+    and (e.remind_date < p_today or coalesce(np.push_hour, 10) <= p_hour)
     and d.deleted_at is null and d.status = 'open' and d.is_active
     and o.status = 'open' and o.due_date = e.due_date and e.days_before = any(d.reminder_days)
     and not exists (
       select 1 from public.notification_deliveries x
-      where x.event_id = e.id and x.subscription_id = s.id and x.status = 'sent'
+      where x.event_id = e.id and x.subscription_id = s.id
+        and (x.status = 'sent' or x.attempts >= 5) -- consegnato, oppure troppi tentativi falliti
     )
   order by e.due_date, d.title;
 $$;
@@ -1282,10 +1290,10 @@ end $$;
 
 -- Le tre funzioni del job sono riservate alla Edge Function (service_role).
 revoke all on function public.generate_due_reminders(date) from public, anon, authenticated;
-revoke all on function public.pending_push_deliveries(date) from public, anon, authenticated;
+revoke all on function public.pending_push_deliveries(date, integer) from public, anon, authenticated;
 revoke all on function public.record_push_result(uuid, uuid, boolean, integer, text, boolean) from public, anon, authenticated;
 grant execute on function public.generate_due_reminders(date) to service_role;
-grant execute on function public.pending_push_deliveries(date) to service_role;
+grant execute on function public.pending_push_deliveries(date, integer) to service_role;
 grant execute on function public.record_push_result(uuid, uuid, boolean, integer, text, boolean) to service_role;
 
 
@@ -1466,12 +1474,13 @@ select cron.schedule(
 );
 
 -- ---------------------------------------------------------------------
--- Notifiche push giornaliere (09:05 UTC). Sostituire <PROJECT_REF> e pubblicare
+-- Notifiche push: il job gira ogni ora alle :05 e rispetta l'orario scelto da ogni utente.
+-- Sostituire <PROJECT_REF> e pubblicare
 -- la Edge Function push-reminders con verify_jwt = false (vedi README).
 -- ---------------------------------------------------------------------
 select cron.schedule(
   'push-reminders-daily',
-  '5 9 * * *',
+  '5 * * * *',
   $cron$
     select net.http_post(
       url := 'https://<PROJECT_REF>.supabase.co/functions/v1/push-reminders',
