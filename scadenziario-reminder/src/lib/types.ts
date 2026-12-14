@@ -31,6 +31,7 @@ export type DeadlineOccurrence = {
   deadline_id: string;
   due_date: string;
   status: OccurrenceStatus;
+  amount_expected: number | null;
   created_at: string;
   updated_at: string;
 };

@@ -6,7 +6,7 @@
 -- 2026-12-14 con le migrazioni delle notifiche push (20261214083359,
 -- 20261214083748, 20261214083942), del calendario (20261214093932) e del giorno di
 -- riferimento delle ricorrenze (20261214103825), dell'orario dei promemoria (20261214105756)
--- e del riepilogo (20261214110336).
+-- del riepilogo (20261214110336) e dell'importo previsto per occorrenza (20261214134548).
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -55,7 +55,8 @@ create table public.deadline_occurrences (
   due_date date not null,
   status text default 'open'::text not null,
   created_at timestamp with time zone default now() not null,
-  updated_at timestamp with time zone default now() not null
+  updated_at timestamp with time zone default now() not null,
+  amount_expected numeric
 );
 
 create table public.deadlines (
@@ -1442,7 +1443,7 @@ language sql stable security invoker set search_path = '' as $$
     where user_id = (select auth.uid()) and deleted_at is null and status = 'open' and is_active
   ),
   occ as (
-    select d.id, d.title, d.category, o.due_date, d.amount_expected,
+    select d.id, d.title, d.category, o.due_date, o.amount_expected,
            case when o.due_date < p_today then 'overdue' else 'open' end
     from d join public.deadline_occurrences o on o.deadline_id = d.id
     where o.status = 'open' and o.due_date <= p_today + least(greatest(p_days, 0), 730)
@@ -1477,6 +1478,55 @@ revoke all on function public.my_upcoming_deadlines(date, integer) from public, 
 grant execute on function public.my_upcoming_deadlines(date, integer) to authenticated, service_role;
 
 notify pgrst, 'reload schema';
+
+-- ---------------------------------------------------------------------
+-- Importo previsto congelato sull'occorrenza (migrazione 20261214134548)
+-- Cambiando l'importo della scadenza si aggiornano solo le occorrenze aperte.
+-- ---------------------------------------------------------------------
+-- Una nuova occorrenza prende l'importo previsto attuale della scadenza, se non ne ha già uno.
+create function public.set_occurrence_amount_expected()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.amount_expected is null then
+    select d.amount_expected into new.amount_expected
+    from public.deadlines d
+    where d.id = new.deadline_id;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger trg_set_occurrence_amount_expected
+before insert on public.deadline_occurrences
+for each row execute function public.set_occurrence_amount_expected();
+
+-- Cambio dell'importo della scadenza: vale per le occorrenze aperte, non per lo storico.
+create function public.sync_open_occurrences_amount()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  update public.deadline_occurrences
+  set amount_expected = new.amount_expected, updated_at = now()
+  where deadline_id = new.id
+    and status = 'open'
+    and amount_expected is distinct from new.amount_expected;
+  return new;
+end;
+$$;
+
+create trigger trg_sync_open_occurrences_amount
+after update of amount_expected on public.deadlines
+for each row
+when (new.amount_expected is distinct from old.amount_expected)
+execute function public.sync_open_occurrences_amount();
+
+revoke all on function public.set_occurrence_amount_expected() from public, anon;
+revoke all on function public.sync_open_occurrences_amount() from public, anon;
 
 -- ---------------------------------------------------------------------
 -- Storage: bucket privato per ricevute e documenti

@@ -147,11 +147,11 @@ export function buildArchive(data: ExportData, files: FileContents, now = new Da
   const paymentByOccurrence = new Map<string, Payment>();
   for (const p of data.payments) if (p.occurrence_id) paymentByOccurrence.set(p.occurrence_id, p);
   sheets.push(["occorrenze.csv", toCsv(
-    ["Scadenza", "Categoria", "Data", "Stato", "Pagata il", "Importo pagato", "Documenti", "ID scadenza", "ID occorrenza"],
+    ["Scadenza", "Categoria", "Data", "Stato", "Importo previsto", "Pagata il", "Importo pagato", "Documenti", "ID scadenza", "ID occorrenza"],
     byDateThenTitle(data.occurrences, (o) => o.due_date, (o) => title(o.deadline_id)).map((o) => {
       const p = paymentByOccurrence.get(o.id);
       return [title(o.deadline_id), category(o.deadline_id), itDate(o.due_date), OCCURRENCE_STATUS[o.status] ?? o.status,
-        itDate(p?.paid_at), amount(p?.amount_paid), docsByOccurrence.get(o.id) ?? 0, o.deadline_id, o.id];
+        amount(o.amount_expected), itDate(p?.paid_at), amount(p?.amount_paid), docsByOccurrence.get(o.id) ?? 0, o.deadline_id, o.id];
     }),
   )]);
 
@@ -162,7 +162,7 @@ export function buildArchive(data: ExportData, files: FileContents, now = new Da
       const docs = docsByPayment.get(p.id) ?? [];
       return [title(p.deadline_id), category(p.deadline_id),
         itDate((p.occurrence_id && occurrences.get(p.occurrence_id)?.due_date) || p.deadline_due_date_before),
-        itDate(p.paid_at), amount(p.amount_paid), amount(deadlines.get(p.deadline_id)?.amount_expected),
+        itDate(p.paid_at), amount(p.amount_paid), amount(p.occurrence_id && occurrences.has(p.occurrence_id) ? occurrences.get(p.occurrence_id)?.amount_expected : deadlines.get(p.deadline_id)?.amount_expected),
         p.note, docs.map((a) => a.display_name).join(" | "), docs.map((a) => docPath.get(a.id) ?? "").filter(Boolean).join(" | "),
         p.id, p.deadline_id];
     }),
