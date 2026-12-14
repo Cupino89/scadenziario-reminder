@@ -7,9 +7,12 @@
  * - Richieste verso altri domini (Supabase: dati, login, ricevute) e richieste RSC di Next:
  *   mai intercettate né salvate. I dati restano solo sul server.
  *
+ * - Notifiche push: mostra la notifica ricevuta dal server (titolo, testo, pagina da aprire);
+ *   toccandola si apre la pagina nell'app, riusando una finestra già aperta.
+ *
  * Per invalidare tutte le copie salvate basta cambiare VERSION.
  */
-const VERSION = "v1";
+const VERSION = "v2";
 const PREFIX = "scadenziario-";
 const STATIC_CACHE = `${PREFIX}static-${VERSION}`;
 const PAGES_CACHE = `${PREFIX}pages-${VERSION}`;
@@ -20,6 +23,7 @@ const PRECACHE = [
   "/icon.svg",
   "/icon-192.png",
   "/icon-512.png",
+  "/badge-96.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -91,3 +95,52 @@ async function cacheFirst(request) {
   }
   return response;
 }
+
+// ---------------------------------------------------------------------------
+// Notifiche push
+// ---------------------------------------------------------------------------
+function safeUrl(path) {
+  try {
+    const url = new URL(path || "/dashboard", self.location.origin);
+    return url.origin === self.location.origin ? url.href : new URL("/dashboard", self.location.origin).href;
+  } catch {
+    return new URL("/dashboard", self.location.origin).href;
+  }
+}
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : "" };
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "Scadenziario", {
+      body: data.body || "",
+      icon: "/icon-192.png",
+      badge: "/badge-96.png",
+      tag: data.tag || undefined,
+      lang: "it",
+      data: { url: safeUrl(data.url) },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = safeUrl(event.notification.data && event.notification.data.url);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const same = windows.find((w) => w.url === url);
+      if (same) return same.focus();
+      const any = windows.find((w) => "navigate" in w);
+      if (any) {
+        await any.focus();
+        return any.navigate(url);
+      }
+      return self.clients.openWindow(url);
+    })()
+  );
+});
