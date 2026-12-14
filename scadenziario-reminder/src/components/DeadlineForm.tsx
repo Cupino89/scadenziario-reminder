@@ -18,7 +18,12 @@ export type DeadlinePrefill = Partial<{
   notes: string | null; reminder_days: number[]; owner_id: string | null; asset_id: string | null;
 }>;
 
-export default function DeadlineForm({ initial, prefill }: { initial?: Deadline; prefill?: DeadlinePrefill }) {
+export default function DeadlineForm({ initial, prefill, afterCreate }: {
+  initial?: Deadline;
+  prefill?: DeadlinePrefill;
+  /** Solo per una scadenza nuova: lavoro da fare dopo il salvataggio (es. allegare il documento letto dall'AI). */
+  afterCreate?: (deadlineId: string) => Promise<void>;
+}) {
   const p = initial ? undefined : prefill;
   const router = useRouter();
   const [form, setForm] = useState({
@@ -115,6 +120,17 @@ export default function DeadlineForm({ initial, prefill }: { initial?: Deadline;
     }
 
     const id = initial?.id ?? (result.data as { id: string }).id;
+    if (!initial && afterCreate) {
+      setSaving(true);
+      try {
+        await afterCreate(id);
+      } catch {
+        // La scadenza è salvata: non va ripetuto il salvataggio. Si avvisa e si prosegue.
+        window.alert("Scadenza salvata, ma il documento non è stato allegato. Puoi aggiungerlo dalla pagina della scadenza.");
+      } finally {
+        setSaving(false);
+      }
+    }
     router.push(`/deadlines/${id}`);
     router.refresh();
   }

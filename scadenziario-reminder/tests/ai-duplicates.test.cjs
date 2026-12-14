@@ -33,4 +33,21 @@ assert.deepEqual(a.findPossibleDuplicates({ ...draft, title: "Canone RAI", asset
 assert.deepEqual(a.findPossibleDuplicates({ ...draft, due_date: null, title: "Polizza vita" }, existing), [], "senza data nessun confronto per data");
 assert.equal(a.findPossibleDuplicates(draft, Array.from({ length: 10 }, (_, i) => ({ ...existing[0], id: String(i) }))).length, 3);
 
-console.log("PASS: parole del titolo, titoli simili, stessa categoria e bene con data vicina, esclusioni, massimo 3");
+// Stesso importo con data vicina (una bolletta già inserita a mano con un altro titolo).
+const bill = { ...draft, title: "Bolletta luce novembre", category: "Utenze", due_date: "2026-12-28", amount_expected: 81.4, asset_id: null };
+const manual = [
+  { id: "m1", title: "Enel", category: "Utenze", due_date: "2026-12-27", owner_id: null, asset_id: null, amount_expected: "81.40" },
+  { id: "m2", title: "Gas", category: "Utenze", due_date: "2026-12-28", owner_id: null, asset_id: null, amount_expected: 55 },
+  { id: "m3", title: "Enel", category: "Utenze", due_date: "2027-02-27", owner_id: null, asset_id: null, amount_expected: 81.4 },
+  { id: "m4", title: "Enel", category: "Utenze", due_date: "2026-12-27", owner_id: null, asset_id: null, amount_expected: null },
+];
+assert.deepEqual(a.findPossibleDuplicates(bill, manual).map((d) => [d.id, d.reason]), [["m1", "stesso importo, data vicina"]]);
+assert.deepEqual(a.findPossibleDuplicates({ ...bill, amount_expected: null }, manual), [], "senza importo nessun confronto per importo");
+
+// Tipo di allegato.
+assert.equal(a.attachmentTypeFor("bolletta"), "invoice");
+assert.equal(a.attachmentTypeFor("f24"), "f24");
+for (const t of ["avviso_pagamento", "tari", "multa"]) assert.equal(a.attachmentTypeFor(t), "notice");
+for (const t of ["polizza", "altro", null, undefined, "sconosciuto"]) assert.equal(a.attachmentTypeFor(t), "other");
+
+console.log("PASS: parole del titolo, titoli simili, stessa categoria e bene con data vicina, stesso importo, esclusioni, massimo 3, tipo di allegato");
