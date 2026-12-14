@@ -67,6 +67,16 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 
 Quando si registra il pagamento di una scadenza ricorrente, la funzione `register_payment_atomic` segna come pagata l'occorrenza corrente e crea la successiva (mensile, trimestrale, semestrale, annuale o personalizzata). L'ultimo pagamento si può annullare e la scadenza torna alla data precedente.
 
+## PWA e service worker
+
+L'app è installabile su Android come PWA: manifest con icone PNG (192, 512 e maskable) e service worker in `public/sw.js`.
+
+- Le pagine arrivano sempre prima dalla rete; la copia salvata o `offline.html` si usano solo senza connessione.
+- I file statici di Next.js (`/_next/static/`) sono salvati e riusati.
+- Le richieste a Supabase (dati, login, ricevute) non passano mai dalla cache: sul telefono non resta nessun dato.
+- Per forzare la pulizia delle copie salvate dopo un cambio importante, aumentare `VERSION` in `public/sw.js`.
+- Il service worker si registra solo in produzione. Test: `python3 tests/service-worker.py` (richiede Playwright e Chrome).
+
 ## Struttura del backend
 
 ```
