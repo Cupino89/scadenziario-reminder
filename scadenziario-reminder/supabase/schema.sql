@@ -8,7 +8,8 @@
 -- riferimento delle ricorrenze (20261214103825), dell'orario dei promemoria (20261214105756)
 -- del riepilogo (20261214110336) e dell'importo previsto per occorrenza (20261214134548)
 -- del controllo sui giorni di promemoria (20261214135942) della creazione con l'AI (20261214144222)
--- e della creazione da foto o PDF (20261214152208).
+-- della creazione da foto o PDF (20261214152208) e della dismissione di Telegram (20261214154332).
+-- Le tabelle di Telegram (telegram_settings, reminder_log) sono state eliminate (20261214155008).
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -26,7 +27,7 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- Estensioni (pg_cron e pg_net servono al promemoria Telegram giornaliero)
+-- Estensioni (pg_cron e pg_net servono al job orario delle notifiche push)
 -- ---------------------------------------------------------------------
 create extension if not exists pgcrypto with schema extensions;
 create extension if not exists pg_cron;
@@ -127,22 +128,6 @@ create table public.reminder_events (
   read_at timestamp with time zone
 );
 
-create table public.reminder_log (
-  id uuid default gen_random_uuid() not null,
-  user_id uuid not null,
-  deadline_id uuid not null,
-  remind_date date not null,
-  days_left integer not null,
-  created_at timestamp with time zone default now() not null
-);
-
-create table public.telegram_settings (
-  user_id uuid not null,
-  chat_id text not null,
-  enabled boolean default true not null,
-  created_at timestamp with time zone default now() not null
-);
-
 -- ---------------------------------------------------------------------
 -- Chiavi primarie, vincoli unici e controlli
 -- ---------------------------------------------------------------------
@@ -176,9 +161,6 @@ alter table public.payments add constraint payments_pkey PRIMARY KEY (id);
 alter table public.reminder_events add constraint reminder_events_days_before_check CHECK ((days_before >= 0));
 alter table public.reminder_events add constraint reminder_events_pkey PRIMARY KEY (id);
 alter table public.reminder_events add constraint reminder_events_user_id_occurrence_id_due_date_days_before_key UNIQUE (user_id, occurrence_id, due_date, days_before);
-alter table public.reminder_log add constraint reminder_log_pkey PRIMARY KEY (id);
-alter table public.reminder_log add constraint reminder_log_user_id_deadline_id_remind_date_days_left_key UNIQUE (user_id, deadline_id, remind_date, days_left);
-alter table public.telegram_settings add constraint telegram_settings_pkey PRIMARY KEY (user_id);
 
 -- ---------------------------------------------------------------------
 -- Chiavi esterne
@@ -200,9 +182,6 @@ alter table public.payments add constraint payments_occurrence_id_fkey FOREIGN K
 alter table public.reminder_events add constraint reminder_events_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE CASCADE;
 alter table public.reminder_events add constraint reminder_events_occurrence_id_fkey FOREIGN KEY (occurrence_id) REFERENCES public.deadline_occurrences(id) ON DELETE CASCADE;
 alter table public.reminder_events add constraint reminder_events_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
-alter table public.reminder_log add constraint reminder_log_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE CASCADE;
-alter table public.reminder_log add constraint reminder_log_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
-alter table public.telegram_settings add constraint telegram_settings_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 
 -- ---------------------------------------------------------------------
 -- Indici
@@ -222,8 +201,6 @@ CREATE INDEX idx_payments_deadline_created_at ON public.payments USING btree (de
 CREATE INDEX idx_payments_deadline_id ON public.payments USING btree (deadline_id);
 CREATE INDEX idx_payments_occurrence_id ON public.payments USING btree (occurrence_id);
 CREATE INDEX reminder_events_user_date_idx ON public.reminder_events USING btree (user_id, remind_date DESC, id);
-CREATE INDEX idx_reminder_log_deadline_id ON public.reminder_log USING btree (deadline_id);
-CREATE INDEX idx_reminder_log_user_date ON public.reminder_log USING btree (user_id, remind_date);
 
 -- ---------------------------------------------------------------------
 -- Funzioni (trigger e RPC chiamate dall'app). Tutte SECURITY INVOKER:
@@ -1009,8 +986,6 @@ alter table public.entities enable row level security;
 alter table public.notification_preferences enable row level security;
 alter table public.payments enable row level security;
 alter table public.reminder_events enable row level security;
-alter table public.reminder_log enable row level security;
-alter table public.telegram_settings enable row level security;
 
 create policy attachments_delete_own on public.attachments for delete to authenticated
   using ((user_id = ( SELECT auth.uid() AS uid)));
@@ -1117,19 +1092,6 @@ create policy reminder_events_own_update on public.reminder_events for update to
   using ((user_id = ( SELECT auth.uid() AS uid)))
   with check ((user_id = ( SELECT auth.uid() AS uid)));
 
-create policy reminder_log_select_own on public.reminder_log for select to authenticated
-  using ((( SELECT auth.uid() AS uid) = user_id));
-
-create policy tg_insert_own on public.telegram_settings for insert to authenticated
-  with check ((( SELECT auth.uid() AS uid) = user_id));
-
-create policy tg_select_own on public.telegram_settings for select to authenticated
-  using ((( SELECT auth.uid() AS uid) = user_id));
-
-create policy tg_update_own on public.telegram_settings for update to authenticated
-  using ((( SELECT auth.uid() AS uid) = user_id))
-  with check ((( SELECT auth.uid() AS uid) = user_id));
-
 -- ---------------------------------------------------------------------
 -- Permessi sulle tabelle (Supabase concede tutto ad anon e authenticated
 -- per default: qui si riporta lo stato effettivo di produzione)
@@ -1141,8 +1103,6 @@ revoke delete, references, trigger, truncate on public.deadlines from authentica
 revoke references, trigger, truncate on public.payments from authenticated;
 revoke update, delete, references, trigger, truncate on public.reminder_events from authenticated;
 grant update (read_at) on public.reminder_events to authenticated; -- solo "segna come letto"
-revoke insert, update, delete, references, trigger, truncate on public.reminder_log from authenticated;
-revoke delete, references, trigger, truncate on public.telegram_settings from authenticated;
 
 -- ---------------------------------------------------------------------
 -- Permessi sulle funzioni: queste sono riservate agli utenti autenticati
@@ -1755,25 +1715,6 @@ to authenticated
 using (
   bucket_id = 'receipts'
   and (storage.foldername(name))[1] = auth.uid()::text
-);
-
--- ---------------------------------------------------------------------
--- Promemoria Telegram giornaliero (09:00 UTC = 10:00 ora italiana, 11:00
--- con l'ora legale). Prima di eseguire questa parte sostituire:
---   <PROJECT_REF>  → riferimento del nuovo progetto Supabase
---   <ANON_KEY>     → chiave anon (o publishable) del nuovo progetto
--- e pubblicare la Edge Function telegram-reminders (vedi README).
--- ---------------------------------------------------------------------
-select cron.schedule(
-  'telegram-reminders-daily-9',
-  '0 9 * * *',
-  $cron$
-    select net.http_post(
-      url := 'https://<PROJECT_REF>.functions.supabase.co/telegram-reminders',
-      headers := '{"Content-Type":"application/json","Authorization":"Bearer <ANON_KEY>"}'::jsonb,
-      body := '{}'::jsonb
-    );
-  $cron$
 );
 
 -- ---------------------------------------------------------------------

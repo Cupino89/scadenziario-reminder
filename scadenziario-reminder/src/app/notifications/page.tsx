@@ -57,7 +57,7 @@ export default function NotificationsPage(){
   <p className="mt-2 text-slate-500">I tuoi promemoria per le scadenze ancora da gestire. Segnarli come letti non registra un pagamento.</p>
   <PushSettings />
   <CalendarFeedSettings />
-  <div className="card mt-5 p-4"><label className="flex items-center gap-3"><input type="checkbox" checked={showBanner} disabled={busy||loading} onChange={()=>void toggleBanner()}/>Mostra l’avviso dei promemoria da leggere quando uso l’app</label><p className="mt-2 text-sm text-slate-500">Gli avvisi si aggiornano quando apri l’app o premi Aggiorna, recuperando gli ultimi 30 giorni. Per riceverli anche a telefono bloccato usa le notifiche sul telefono qui sopra. Il servizio Telegram continua in parallelo.</p></div>
+  <div className="card mt-5 p-4"><label className="flex items-center gap-3"><input type="checkbox" checked={showBanner} disabled={busy||loading} onChange={()=>void toggleBanner()}/>Mostra l’avviso dei promemoria da leggere quando uso l’app</label><p className="mt-2 text-sm text-slate-500">Gli avvisi si aggiornano quando apri l’app o premi Aggiorna, recuperando gli ultimi 30 giorni. Per riceverli anche a telefono bloccato usa le notifiche sul telefono qui sopra.</p></div>
   <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2"><input type="checkbox" checked={unreadOnly} disabled={busy} onChange={e=>{setPage(0);setUnreadOnly(e.target.checked);}}/>Solo da leggere</label><button className="button-secondary" disabled={loading||busy} onClick={()=>void load()}>Aggiorna</button></div>
   {error&&<p role="alert" className="mt-4 text-red-700">{error}</p>}
   <div className="card mt-4 divide-y p-4">
