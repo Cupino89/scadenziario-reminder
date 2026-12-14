@@ -89,6 +89,15 @@ Dalla pagina **Esporta** si scarica un unico file `Scadenziario-esportazione-AAA
 
 Lo ZIP è scritto senza librerie esterne (`src/lib/export/zip.ts`, file non compressi, nomi UTF-8). Test: `tests/export.test.cjs` (lo ZIP prodotto viene verificato con `zipfile` di Python).
 
+## Calendario in abbonamento
+
+Da **Notifiche → Scadenze nel calendario** si crea un indirizzo segreto `https://<sito>/calendario/<codice>.ics` da aggiungere a Google Calendar (o a qualunque calendario che supporti l'abbonamento iCalendar). Il calendario si aggiorna da solo quando Google lo riscarica (di solito ogni qualche ora).
+
+- **Contenuto:** solo titolo e categoria ("IMU · Tasse"), niente importi né note. Da pagare, pagate (✓), scadute (⚠) e ricorrenze future previste; dai 12 mesi passati ai 12 mesi futuri. Eventi di tutto il giorno con link alla scadenza nell'app.
+- **Percorso:** il sito inoltra `/calendario/*` alla Edge Function `calendar-feed` (rewrite in `next.config.ts`), che legge gli eventi con `calendar_feed(token)` (solo service_role) e produce il file con `supabase/functions/calendar-feed/ics.ts`. L'indirizzo resta lo stesso anche se il database si sposta.
+- **Sicurezza:** il codice è di 48 cifre esadecimali (192 bit), creato dal database; "Genera nuovo indirizzo" invalida subito il precedente, "Disattiva" lo cancella. La pagina mostra quando un calendario ha scaricato l'indirizzo l'ultima volta.
+- **Test:** `node tests/calendar-feed.test.mjs` (formato iCalendar verificato anche da un controllo indipendente in Python).
+
 ## Notifiche push
 
 I promemoria arrivano anche a telefono bloccato (Web Push). Si attivano da **Notifiche → Notifiche sul telefono**, una volta per ogni dispositivo; il pulsante "Invia notifica di prova" verifica il collegamento.
@@ -110,6 +119,7 @@ supabase/
   functions/
     _shared/webpush.ts  cifratura e firma VAPID dei messaggi push
     push-reminders/     notifiche push giornaliere e di prova (verify_jwt = false)
+    calendar-feed/      calendario in abbonamento .ics (verify_jwt = false)
     telegram-reminders/ promemoria Telegram giornaliero (chiamato dal job pianificato)
     telegram-test/      invia un messaggio di prova per verificare il collegamento
   storage_policies.sql  solo le policy del bucket receipts (già incluse in schema.sql)
@@ -131,6 +141,7 @@ Serve solo se il progetto Supabase va ricostruito da zero (nuovo progetto, proge
    supabase functions deploy telegram-reminders
    supabase functions deploy telegram-test
    supabase functions deploy push-reminders --no-verify-jwt
+   supabase functions deploy calendar-feed --no-verify-jwt
    ```
    In alternativa si possono creare dal pannello incollando i due `index.ts`.
 5. **Auth.** In *Authentication → URL Configuration* impostare il dominio Vercel come Site URL e aggiungere `https://<dominio>/reset-password` tra i Redirect URL. Creare il proprio utente.

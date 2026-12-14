@@ -58,6 +58,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // Supabase e altri domini: sempre rete
   if (url.searchParams.has("_rsc") || request.headers.get("RSC")) return; // dati di navigazione Next
+  if (url.pathname.startsWith("/calendario/")) return; // calendario in abbonamento: sempre dal server, mai salvato
 
   if (request.mode === "navigate") {
     event.respondWith(networkFirstPage(event));
