@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { CalendarDays, CreditCard, LogOut, PlusCircle, Users, Trash2, Bell, Menu, X, Download } from "lucide-react";
+import { CalendarDays, CreditCard, LogOut, PlusCircle, Users, Trash2, Bell, Menu, X, Download, BarChart3 } from "lucide-react";
 import ReminderBanner from "@/components/ReminderBanner";
 import { supabase } from "@/lib/supabase";
 
@@ -22,6 +22,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/dashboard", label: "Dashboard", icon: CalendarDays },
     { href: "/deadlines/new", label: "Nuova scadenza", icon: PlusCircle },
     { href: "/payments", label: "Pagamenti", icon: CreditCard },
+    { href: "/summary", label: "Riepilogo", icon: BarChart3 },
     { href: "/entities", label: "Persone e beni", icon: Users },
     { href: "/notifications", label: "Notifiche", icon: Bell },
     { href: "/trash", label: "Cestino", icon: Trash2 },
