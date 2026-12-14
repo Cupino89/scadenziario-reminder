@@ -20,6 +20,7 @@ const BAR_MUTED = "#cbd5e1";
 type PaymentRow = {
   id: string; deadline_id: string; paid_at: string; amount_paid: number | null;
   deadlines: { title: string; category: string; amount_expected: number | null } | null;
+  occurrence: { amount_expected: number | null } | null;
 };
 
 async function loadPayments(): Promise<SummaryPayment[]> {
@@ -27,7 +28,7 @@ async function loadPayments(): Promise<SummaryPayment[]> {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("payments")
-      .select("id, deadline_id, paid_at, amount_paid, deadlines!inner(title, category, amount_expected, deleted_at)")
+      .select("id, deadline_id, paid_at, amount_paid, deadlines!inner(title, category, amount_expected, deleted_at), occurrence:deadline_occurrences!payments_occurrence_id_fkey(amount_expected)")
       .is("deadlines.deleted_at", null)
       .order("paid_at")
       .order("id")
@@ -36,7 +37,8 @@ async function loadPayments(): Promise<SummaryPayment[]> {
     for (const p of (data ?? []) as unknown as PaymentRow[]) {
       out.push({
         id: p.id, deadline_id: p.deadline_id, paid_at: p.paid_at, amount_paid: p.amount_paid,
-        title: p.deadlines?.title ?? "", category: p.deadlines?.category ?? "", amount_expected: p.deadlines?.amount_expected ?? null,
+        title: p.deadlines?.title ?? "", category: p.deadlines?.category ?? "", // Il previsto è quello congelato sull'occorrenza pagata; senza occorrenza si usa quello della scadenza.
+        amount_expected: p.occurrence ? p.occurrence.amount_expected : p.deadlines?.amount_expected ?? null,
       });
     }
     if (!data || data.length < 1000) return out;
@@ -285,7 +287,7 @@ export default function SummaryPage() {
             <section className="card mt-5 p-5" aria-labelledby="ev-title">
               <h2 id="ev-title" className="text-lg font-semibold">Previsto contro pagato nel {year}</h2>
               <p className="mt-1 text-sm text-slate-500">
-                Solo scadenze con un importo previsto. Il previsto è l’importo attuale della scadenza moltiplicato per i pagamenti.
+                Solo pagamenti con un importo previsto. Il previsto è quello valido per ogni singola scadenza pagata: se cambi l’importo di una scadenza, lo storico resta com’era.
               </p>
               {comparison.length === 0 ? (
                 <p className="mt-4 text-slate-500">Nessun pagamento confrontabile in questo periodo.</p>

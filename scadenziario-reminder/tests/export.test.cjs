@@ -47,9 +47,9 @@ const data = {
     dl("d3333333-cccc", "Vecchia scadenza", { status: "cancelled", is_active: false, deleted_at: "2026-11-01T09:00:00Z", status_before_trash: "open" }),
   ],
   occurrences: [
-    { id: "o1", deadline_id: "d1111111-aaaa", due_date: "2025-12-16", status: "paid", created_at: ts, updated_at: ts },
-    { id: "o2", deadline_id: "d1111111-aaaa", due_date: "2026-12-16", status: "open", created_at: ts, updated_at: ts },
-    { id: "o3", deadline_id: "d2222222-bbbb", due_date: "2026-06-30", status: "paid", created_at: ts, updated_at: ts },
+    { id: "o1", deadline_id: "d1111111-aaaa", due_date: "2025-12-16", status: "paid", amount_expected: 240, created_at: ts, updated_at: ts },
+    { id: "o2", deadline_id: "d1111111-aaaa", due_date: "2026-12-16", status: "open", amount_expected: 250.5, created_at: ts, updated_at: ts },
+    { id: "o3", deadline_id: "d2222222-bbbb", due_date: "2026-06-30", status: "paid", amount_expected: null, created_at: ts, updated_at: ts },
   ],
   payments: [
     { id: "p1", deadline_id: "d1111111-aaaa", occurrence_id: "o1", generated_occurrence_id: "o2", paid_at: "2025-12-10", amount_paid: 248.0, note: null, receipt_path: null, deadline_due_date_before: "2025-12-16", deadline_status_before: "open", created_at: ts, updated_at: ts },
@@ -121,6 +121,13 @@ assert old[3] == "Da pagare" and old[11] == "Sì" and old[12] == "01/11/2026 10:
 p = sheet("pagamenti.csv")
 p2 = next(r for r in p if r[3] == "20/06/2026")
 assert p2[4] == "1234,56" and p2[7] == "quietanza.jpg" and p2[8].endswith("quietanza.jpg"), p2
+# Il previsto del pagamento è quello congelato sull'occorrenza (240), non quello attuale della scadenza (250,5).
+p1 = next(r for r in p if r[3] == "10/12/2025")
+assert p1[4] == "248" and p1[5] == "240", p1
+o = sheet("occorrenze.csv")
+assert o[0][4] == "Importo previsto", o[0]
+o1 = next(r for r in o if r[2] == "16/12/2025")
+assert o1[4] == "240" and o1[6] == "248", o1
 d = sheet("documenti.csv")
 lost = next(r for r in d if r[4] == "polizza.pdf")
 assert lost[10] == "" and lost[11].startswith("Non scaricato"), lost

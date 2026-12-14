@@ -102,6 +102,8 @@ La pagina **Riepilogo** mostra, per l'anno scelto:
 - la previsione dei prossimi 12 mesi: occorrenze aperte più ricorrenze future calcolate con la stessa regola del calendario (giorno di riferimento), con l'importo previsto attuale; toccando un mese si vedono le scadenze;
 - il confronto previsto contro pagato per ogni scadenza con un importo previsto.
 
+Il previsto è congelato su ogni occorrenza (colonna `deadline_occurrences.amount_expected`, migrazione `20261214134548`): cambiando l'importo previsto di una scadenza si aggiornano solo le occorrenze ancora aperte, mentre pagate e saltate conservano il loro valore, così lo storico non cambia. Test: `tests/occurrence-amount.sql`.
+
 Le scadenze nel cestino sono escluse, come nella pagina Pagamenti. I dati futuri arrivano dalla funzione `my_upcoming_deadlines` (migrazione `20261214110336`), i calcoli sono in `src/lib/summary.ts`. Test: `tests/summary.test.cjs`.
 
 ## Calendario in abbonamento
