@@ -10,6 +10,7 @@
 -- del controllo sui giorni di promemoria (20261214135942) della creazione con l'AI (20261214144222)
 -- della creazione da foto o PDF (20261214152208) e della dismissione di Telegram (20261214154332).
 -- Le tabelle di Telegram (telegram_settings, reminder_log) sono state eliminate (20261214155008).
+-- Guida al primo accesso: tabella user_onboarding (20261214203742).
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -1685,6 +1686,26 @@ begin
   return query select v_id, null::text;
 end;
 $$;
+
+-- ---------------------------------------------------------------------
+-- Guida al primo accesso (migrazione 20261214203742)
+-- ---------------------------------------------------------------------
+-- Guida al primo accesso: si registra se l'utente l'ha completata o saltata, così non ricompare
+-- su un altro telefono o dopo una reinstallazione. Una riga per utente, scritta dall'utente stesso.
+create table public.user_onboarding (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  completed_at timestamptz not null default now(),
+  skipped boolean not null default false
+);
+alter table public.user_onboarding enable row level security;
+create policy user_onboarding_select_own on public.user_onboarding
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy user_onboarding_insert_own on public.user_onboarding
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy user_onboarding_update_own on public.user_onboarding
+  for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.user_onboarding from anon, authenticated;
+grant select, insert, update on public.user_onboarding to authenticated;
 
 -- ---------------------------------------------------------------------
 -- Storage: bucket privato per ricevute e documenti

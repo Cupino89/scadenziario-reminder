@@ -64,6 +64,10 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 - riepilogo di spese e previsioni;
 - manifest PWA installabile.
 
+## Guida al primo accesso
+
+Chi entra per la prima volta (nessuna scadenza, nessuna persona o bene, guida mai vista) viene portato dalla dashboard a **/benvenuto**: cinque passi per inserire il proprio nome e i familiari, la casa e i veicoli (indirizzo e targa facoltativi), attivare le notifiche push e creare la prima scadenza con l'AI. Si può saltare in qualsiasi momento. Completata o saltata, viene registrata nella tabella `user_onboarding` (migrazione `20261214203742`) e non ricompare; si può riaprire da *Persone e beni* senza creare doppioni. Logica in `src/lib/onboarding.ts`, test: `tests/onboarding.test.cjs` e `tests/onboarding.sql`.
+
 ## Creazione con l'AI
 
 Nella pagina **Nuova scadenza** (o con **✨ Crea con AI** nella dashboard) si descrive la scadenza a parole, anche dettandola con il microfono della tastiera. L'AI **propone** i campi del modulo; l'utente li controlla e salva come sempre. L'AI non scrive mai nel database delle scadenze.

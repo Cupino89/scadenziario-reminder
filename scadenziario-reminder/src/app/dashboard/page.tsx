@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Pencil, Trash2 } from "lucide-react";
 import AuthGuard from "@/components/AuthGuard";
 import AppShell from "@/components/AppShell";
 import { supabase } from "@/lib/supabase";
 import type { Attachment, Entity } from "@/lib/types";
 import { formatCurrency, formatDateIT } from "@/lib/date";
+import { needsOnboarding } from "@/lib/onboarding";
 import { dayDifference, isPaymentProof, matchesDeadline, recent, romeToday, upcoming, type DashboardDeadline, type DashboardPayment } from "@/lib/dashboard";
 
 // Fetch every page, rather than silently calculating totals on the API's first 1000 rows.
@@ -22,6 +24,7 @@ async function readPages<T>(request: (from: number, to: number) => PromiseLike<{
 }
 
 export default function DashboardPage() {
+  const router = useRouter();
   const [deadlines, setDeadlines] = useState<DashboardDeadline[]>([]);
   const [payments, setPayments] = useState<DashboardPayment[]>([]);
   const [attachments, setAttachments] = useState<Pick<Attachment, 'payment_id' | 'document_type'>[]>([]);
@@ -51,11 +54,19 @@ export default function DashboardPage() {
         readPages<Entity>((from, to) => supabase.from('entities').select('*').order('name').order('id').range(from, to)),
       ]);
       setDeadlines(d); setPayments(p); setAttachments(a); setEntities(e);
+      // Primo accesso: nessuna scadenza, nessuna persona o bene e guida mai vista → guida iniziale.
+      if (d.length === 0 && e.length === 0) {
+        const { data: done, error: onboardingError } = await supabase.from('user_onboarding').select('user_id').limit(1);
+        if (!onboardingError && needsOnboarding({ hasRecord: (done ?? []).length > 0, entityCount: e.length, deadlineCount: d.length })) {
+          router.replace('/benvenuto');
+          return;
+        }
+      }
     } catch (error) {
       setLoadFailed(true);
       setMessage(`Caricamento non riuscito: ${error instanceof Error ? error.message : 'riprova.'}`);
     } finally { setLoading(false); }
-  }, []);
+  }, [router]);
   useEffect(() => { void load(); }, [load]);
 
   const proofIds = useMemo(() => new Set(attachments.filter(a => a.payment_id && isPaymentProof(a.document_type)).map(a => a.payment_id)), [attachments]);
