@@ -8,7 +8,8 @@
 -- riferimento delle ricorrenze (20261214103825), dell'orario dei promemoria (20261214105756)
 -- del riepilogo (20261214110336) e dell'importo previsto per occorrenza (20261214134548)
 -- del controllo sui giorni di promemoria (20261214135942) della creazione con l'AI (20261214144222)
--- e della creazione da foto o PDF (20261214152208).
+-- della creazione da foto o PDF (20261214152208) e della dismissione di Telegram (20261214154332).
+-- Le tabelle telegram_settings e reminder_log restano finché non vengono eliminate con una migrazione.
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -26,7 +27,7 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- Estensioni (pg_cron e pg_net servono al promemoria Telegram giornaliero)
+-- Estensioni (pg_cron e pg_net servono al job orario delle notifiche push)
 -- ---------------------------------------------------------------------
 create extension if not exists pgcrypto with schema extensions;
 create extension if not exists pg_cron;
@@ -1755,25 +1756,6 @@ to authenticated
 using (
   bucket_id = 'receipts'
   and (storage.foldername(name))[1] = auth.uid()::text
-);
-
--- ---------------------------------------------------------------------
--- Promemoria Telegram giornaliero (09:00 UTC = 10:00 ora italiana, 11:00
--- con l'ora legale). Prima di eseguire questa parte sostituire:
---   <PROJECT_REF>  → riferimento del nuovo progetto Supabase
---   <ANON_KEY>     → chiave anon (o publishable) del nuovo progetto
--- e pubblicare la Edge Function telegram-reminders (vedi README).
--- ---------------------------------------------------------------------
-select cron.schedule(
-  'telegram-reminders-daily-9',
-  '0 9 * * *',
-  $cron$
-    select net.http_post(
-      url := 'https://<PROJECT_REF>.functions.supabase.co/telegram-reminders',
-      headers := '{"Content-Type":"application/json","Authorization":"Bearer <ANON_KEY>"}'::jsonb,
-      body := '{}'::jsonb
-    );
-  $cron$
 );
 
 -- ---------------------------------------------------------------------

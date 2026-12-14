@@ -3,7 +3,7 @@
 Web app personale per:
 
 - gestire scadenze fiscali, assicurative e amministrative;
-- ricevere reminder Telegram tramite il backend Supabase già configurato;
+- ricevere i promemoria come notifiche push sul telefono e nel calendario;
 - registrare pagamenti;
 - caricare e consultare ricevute PDF o immagini;
 - usare l'app da PC e smartphone.
@@ -29,7 +29,7 @@ Non inserire mai nel repository:
 
 - password Supabase;
 - service role key;
-- token Telegram.
+- chiavi dei fornitori AI.
 
 ## Policy Storage
 
@@ -142,7 +142,7 @@ L'app Android di Google Calendar non aggiunge calendari da indirizzo: va fatto d
 I promemoria arrivano anche a telefono bloccato (Web Push). Si attivano da **Notifiche → Notifiche sul telefono**, una volta per ogni dispositivo; il pulsante "Invia notifica di prova" verifica il collegamento.
 
 - **Cosa arriva:** gli stessi promemoria della pagina Notifiche (preavvisi impostati in ogni scadenza), solo quelli di oggi o di ieri, mai due volte allo stesso dispositivo. Toccando la notifica si apre la scadenza.
-- **Quando:** all'orario scelto dall'utente nella sezione *Notifiche sul telefono* (predefinito 10:05, ora italiana: niente salti con l'ora legale). Il job `push-reminders-daily` gira ogni ora alle :05 e invia i promemoria di oggi a chi ha l'orario già arrivato, più quelli di ieri non consegnati. Un dispositivo che fallisce 5 volte per lo stesso promemoria non viene più riprovato. Telegram resta attivo in parallelo all'orario fisso.
+- **Quando:** all'orario scelto dall'utente nella sezione *Notifiche sul telefono* (predefinito 10:05, ora italiana: niente salti con l'ora legale). Il job `push-reminders-daily` gira ogni ora alle :05 e invia i promemoria di oggi a chi ha l'orario già arrivato, più quelli di ieri non consegnati. Un dispositivo che fallisce 5 volte per lo stesso promemoria non viene più riprovato. (Telegram è stato dismesso il 14/12/2026: i promemoria arrivano solo come notifiche push.)
 - **Come funziona:** la Edge Function `push-reminders` crea i promemoria maturati (`generate_due_reminders`), legge quelli da inviare (`pending_push_deliveries`), cifra e firma ogni messaggio (`supabase/functions/_shared/webpush.ts`, RFC 8291 e RFC 8292, senza librerie esterne) e registra l'esito (`record_push_result`). Un invio fallito viene ritentato il giorno dopo; un dispositivo revocato (HTTP 404/410) viene rimosso.
 - **Segreti:** nessuno da configurare. Il segreto del job è generato dal database e le chiavi VAPID dalla funzione al primo avvio; stanno entrambi nel Vault di Supabase (`push_cron_secret`, `push_vapid_keys`) e li legge solo il server.
 - **Test:** `node tests/webpush.test.mjs` (cifratura confrontata con l'esempio ufficiale RFC 8291), `node tests/push-reminders.test.mjs` (funzione con Supabase e servizi push simulati), `python3 tests/service-worker.py` (notifica mostrata dal service worker in Chrome).
@@ -159,8 +159,6 @@ supabase/
     _shared/webpush.ts  cifratura e firma VAPID dei messaggi push
     push-reminders/     notifiche push giornaliere e di prova (verify_jwt = false)
     calendar-feed/      calendario in abbonamento .ics (verify_jwt = false)
-    telegram-reminders/ promemoria Telegram giornaliero (chiamato dal job pianificato)
-    telegram-test/      invia un messaggio di prova per verificare il collegamento
   storage_policies.sql  solo le policy del bucket receipts (già incluse in schema.sql)
 ```
 
@@ -171,20 +169,18 @@ Ogni modifica al database va fatta con una nuova migrazione **e** riportata in `
 Serve solo se il progetto Supabase va ricostruito da zero (nuovo progetto, progetto perso o cancellato).
 
 1. **Nuovo progetto Supabase** nella regione `eu-central-1`. In *Database → Extensions* attivare `pg_cron` e `pg_net`.
-2. **Schema.** Aprire `supabase/schema.sql`, sostituire nell'ultima sezione `<PROJECT_REF>` e `<ANON_KEY>` con i valori del nuovo progetto (*Project Settings → API*), poi eseguirlo nel SQL Editor. Crea tabelle, regole RLS, funzioni, trigger, permessi, bucket `receipts` e job delle 10.
-3. **Segreti delle Edge Functions.** In *Edge Functions → Secrets* aggiungere `TELEGRAM_BOT_TOKEN` (token del bot ottenuto da @BotFather). `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sono già disponibili in automatico.
+2. **Schema.** Aprire `supabase/schema.sql`, sostituire nell'ultima sezione `<PROJECT_REF>` con il riferimento del nuovo progetto (*Project Settings → API*), poi eseguirlo nel SQL Editor. Crea tabelle, regole RLS, funzioni, trigger, permessi, bucket `receipts` e job orario delle notifiche push.
+3. **Segreti delle Edge Functions.** In *Edge Functions → Secrets* aggiungere `ANTHROPIC_API_KEY` per la creazione con l'AI (oppure `AI_PROVIDER=openai` e `OPENAI_API_KEY`). `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` sono già disponibili in automatico.
 4. **Edge Functions.** Con la Supabase CLI:
    ```bash
    supabase login
    supabase link --project-ref <PROJECT_REF>
-   supabase functions deploy telegram-reminders
-   supabase functions deploy telegram-test
    supabase functions deploy push-reminders --no-verify-jwt
    supabase functions deploy calendar-feed --no-verify-jwt
+   supabase functions deploy ai-draft --no-verify-jwt
    ```
-   In alternativa si possono creare dal pannello incollando i due `index.ts`.
+   In alternativa si possono creare dal pannello, caricando anche i file di `supabase/functions/_shared/`.
 5. **Auth.** In *Authentication → URL Configuration* impostare il dominio Vercel come Site URL e aggiungere `https://<dominio>/reset-password` tra i Redirect URL. Creare il proprio utente.
-6. **Telegram.** Inserire una riga in `telegram_settings` con il proprio `user_id` e il `chat_id` Telegram, poi chiamare `telegram-test` per verificare il collegamento.
-7. **Vercel.** Aggiornare `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` con i valori del nuovo progetto e rifare il deploy.
+6. **Vercel.** Aggiornare `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` con i valori del nuovo progetto e rifare il deploy.
 
 I dati (scadenze, pagamenti, file nel bucket) non sono nel repository: per conservarli servono un backup del database e una copia del bucket `receipts`.
