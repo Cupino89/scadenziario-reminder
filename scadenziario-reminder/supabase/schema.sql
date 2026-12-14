@@ -4,7 +4,8 @@
 -- Estratto dal progetto Supabase di produzione il 2026-12-03, dopo la
 -- migrazione 20261203161722_revoke_anon_occurrences; aggiornato il
 -- 2026-12-14 con le migrazioni delle notifiche push (20261214083359,
--- 20261214083748, 20261214083942) e del calendario (20261214093932).
+-- 20261214083748, 20261214083942), del calendario (20261214093932) e del giorno di
+-- riferimento delle ricorrenze (20261214103825).
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -75,7 +76,8 @@ create table public.deadlines (
   deleted_at timestamp with time zone,
   status_before_trash text,
   owner_id uuid,
-  asset_id uuid
+  asset_id uuid,
+  anchor_day smallint not null
 );
 
 create table public.entities (
@@ -153,6 +155,7 @@ alter table public.deadlines add constraint deadlines_recurrence_interval_check 
 alter table public.deadlines add constraint deadlines_recurrence_unit_check CHECK (((recurrence_unit IS NULL) OR (recurrence_unit = ANY (ARRAY['days'::text, 'weeks'::text, 'months'::text, 'years'::text]))));
 alter table public.deadlines add constraint deadlines_status_check CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text])));
 alter table public.deadlines add constraint deadlines_trash_state_check CHECK ((((deleted_at IS NULL) AND (status_before_trash IS NULL)) OR ((deleted_at IS NOT NULL) AND (status_before_trash = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text])) AND (status = 'cancelled'::text) AND (NOT is_active))));
+alter table public.deadlines add constraint deadlines_anchor_day_check CHECK (((anchor_day >= 1) AND (anchor_day <= 31)));
 alter table public.deadlines add constraint deadlines_pkey PRIMARY KEY (id);
 alter table public.entities add constraint entities_entity_type_check CHECK ((entity_type = ANY (ARRAY['person'::text, 'property'::text, 'vehicle'::text, 'organization'::text, 'contract'::text, 'other'::text])));
 alter table public.entities add constraint entities_name_check CHECK (((length(TRIM(BOTH FROM name)) >= 1) AND (length(TRIM(BOTH FROM name)) <= 120)));
@@ -413,12 +416,16 @@ begin
 end $function$
 ;
 
-CREATE OR REPLACE FUNCTION public.next_deadline_date(p_due_date date, p_recurrence text, p_interval integer, p_unit text)
+CREATE OR REPLACE FUNCTION public.next_deadline_date(p_due_date date, p_recurrence text, p_interval integer, p_unit text, p_anchor_day integer DEFAULT NULL)
  RETURNS date
  LANGUAGE plpgsql
  IMMUTABLE
  SET search_path TO 'public'
 AS $function$
+declare
+  v_months integer;
+  v_target date;
+  v_last integer;
 begin
   if p_recurrence = 'none' then
     return null;
@@ -428,23 +435,21 @@ begin
     if p_interval is null or p_interval <= 0 or p_unit is null then
       raise exception 'Ricorrenza personalizzata non configurata';
     end if;
-
-    return case p_unit
-      when 'days' then p_due_date + p_interval
-      when 'weeks' then p_due_date + (p_interval * 7)
-      when 'months' then (p_due_date + make_interval(months => p_interval))::date
-      when 'years' then (p_due_date + make_interval(years => p_interval))::date
-      else null
+    if p_unit = 'days' then return p_due_date + p_interval; end if;
+    if p_unit = 'weeks' then return p_due_date + (p_interval * 7); end if;
+    v_months := case p_unit when 'months' then p_interval when 'years' then p_interval * 12 end;
+  else
+    v_months := case p_recurrence
+      when 'monthly' then 1 when 'quarterly' then 3 when 'semiannual' then 6 when 'yearly' then 12
     end;
   end if;
+  if v_months is null then
+    return null;
+  end if;
 
-  return case p_recurrence
-    when 'monthly' then (p_due_date + interval '1 month')::date
-    when 'quarterly' then (p_due_date + interval '3 months')::date
-    when 'semiannual' then (p_due_date + interval '6 months')::date
-    when 'yearly' then (p_due_date + interval '1 year')::date
-    else null
-  end;
+  v_target := (date_trunc('month', p_due_date) + make_interval(months => v_months))::date;
+  v_last := extract(day from (v_target + interval '1 month' - interval '1 day'))::integer;
+  return v_target + (least(coalesce(p_anchor_day, extract(day from p_due_date)::integer), v_last) - 1);
 end;
 $function$
 ;
@@ -527,7 +532,8 @@ begin
     v_occurrence.due_date,
     v_deadline.recurrence,
     v_deadline.recurrence_interval,
-    v_deadline.recurrence_unit
+    v_deadline.recurrence_unit,
+    v_deadline.anchor_day
   );
 
   update public.deadline_occurrences
@@ -640,7 +646,8 @@ begin
     v_occurrence.due_date,
     v_deadline.recurrence,
     v_deadline.recurrence_interval,
-    v_deadline.recurrence_unit
+    v_deadline.recurrence_unit,
+    v_deadline.anchor_day
   );
 
   if v_next_due_date is null then
@@ -738,7 +745,8 @@ begin
     v_occurrence.due_date,
     v_deadline.recurrence,
     v_deadline.recurrence_interval,
-    v_deadline.recurrence_unit
+    v_deadline.recurrence_unit,
+    v_deadline.anchor_day
   );
 
   if v_next_due_date is null then
@@ -936,6 +944,22 @@ end;
 $function$
 ;
 
+-- Giorno di riferimento delle ricorrenze (migrazione 20261214103825): segue le modifiche della
+-- data, tranne quando la data è l'ultimo giorno di un mese più corto (es. 28/2 per il 31).
+create function public.set_deadline_anchor_day()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    new.anchor_day := coalesce(new.anchor_day, extract(day from new.due_date)::smallint);
+  elsif new.due_date is distinct from old.due_date then
+    if not (extract(day from new.due_date) < old.anchor_day
+            and new.due_date = (date_trunc('month', new.due_date) + interval '1 month' - interval '1 day')::date) then
+      new.anchor_day := extract(day from new.due_date)::smallint;
+    end if;
+  end if;
+  return new;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Vista dei promemoria in-app ancora validi
 -- ---------------------------------------------------------------------
@@ -964,6 +988,7 @@ CREATE TRIGGER validate_attachment BEFORE INSERT OR UPDATE ON public.attachments
 CREATE TRIGGER protect_occurrence_documents BEFORE DELETE ON public.deadline_occurrences FOR EACH ROW EXECUTE FUNCTION public.protect_occurrence_documents();
 CREATE TRIGGER trg_sync_deadline_occurrence_on_write AFTER INSERT OR UPDATE OF due_date, status ON public.deadlines FOR EACH ROW EXECUTE FUNCTION public.sync_deadline_occurrence_on_write();
 CREATE TRIGGER trg_sync_deadline_status_and_active BEFORE INSERT OR UPDATE OF status, is_active ON public.deadlines FOR EACH ROW EXECUTE FUNCTION public.sync_deadline_status_and_active();
+CREATE TRIGGER trg_set_deadline_anchor_day BEFORE INSERT OR UPDATE OF due_date ON public.deadlines FOR EACH ROW EXECUTE FUNCTION public.set_deadline_anchor_day();
 CREATE TRIGGER capture_payment_receipt AFTER INSERT ON public.payments FOR EACH ROW EXECUTE FUNCTION public.capture_payment_receipt();
 
 -- ---------------------------------------------------------------------
@@ -1355,17 +1380,17 @@ begin
     where o.due_date between p_today - 365 and p_today + 365
       and (o.status = 'paid' or (o.status = 'open' and d.status = 'open'))
   ),
-  r(deadline_id, title, category, event_date, recurrence, rec_interval, rec_unit, n) as (
+  r(deadline_id, title, category, event_date, recurrence, rec_interval, rec_unit, anchor_day, n) as (
     select d.id, d.title, d.category,
-           public.next_deadline_date(d.due_date, d.recurrence, d.recurrence_interval, d.recurrence_unit),
-           d.recurrence, d.recurrence_interval, d.recurrence_unit, 1
+           public.next_deadline_date(d.due_date, d.recurrence, d.recurrence_interval, d.recurrence_unit, d.anchor_day),
+           d.recurrence, d.recurrence_interval, d.recurrence_unit, d.anchor_day, 1
     from d
     where d.status = 'open' and d.is_active and d.recurrence <> 'none'
       and (d.recurrence <> 'custom' or (coalesce(d.recurrence_interval, 0) > 0 and d.recurrence_unit is not null))
     union all
     select r.deadline_id, r.title, r.category,
-           public.next_deadline_date(r.event_date, r.recurrence, r.rec_interval, r.rec_unit),
-           r.recurrence, r.rec_interval, r.rec_unit, r.n + 1
+           public.next_deadline_date(r.event_date, r.recurrence, r.rec_interval, r.rec_unit, r.anchor_day),
+           r.recurrence, r.rec_interval, r.rec_unit, r.anchor_day, r.n + 1
     from r
     where r.event_date is not null and r.event_date <= p_today + 365 and r.n < 400
   ),

@@ -67,6 +67,8 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 
 Quando si registra il pagamento di una scadenza ricorrente, la funzione `register_payment_atomic` segna come pagata l'occorrenza corrente e crea la successiva (mensile, trimestrale, semestrale, annuale o personalizzata). L'ultimo pagamento si può annullare e la scadenza torna alla data precedente.
 
+La data successiva usa il **giorno di riferimento** della scadenza (`deadlines.anchor_day`): una scadenza del 31 va al 28 (o 29) febbraio e torna al 31 marzo, il 30 aprile, il 31 maggio; il 29 febbraio torna nei soli anni bisestili. Il giorno di riferimento è il giorno della data iniziale e si aggiorna quando si modifica la data a mano, tranne quando la data è l'ultimo giorno di un mese più corto (es. 28/2 per una scadenza del 31). Test: `tests/recurrence.sql` (transazione annullata, utente sintetico).
+
 ## PWA e service worker
 
 L'app è installabile su Android come PWA: manifest con icone PNG (192, 512 e maskable) e service worker in `public/sw.js`.
