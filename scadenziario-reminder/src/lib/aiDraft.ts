@@ -20,11 +20,24 @@ export type ExistingDeadline = {
   title: string;
   category: string;
   due_date: string;
+  amount_expected?: number | string | null;
   owner_id: string | null;
   asset_id: string | null;
 };
 
 export type PossibleDuplicate = { id: string; title: string; due_date: string; reason: string };
+
+export type DocumentMeta = { document_type: string | null; issuer: string | null };
+
+/** Tipo di allegato dell'app corrispondente al tipo di documento letto dall'AI. */
+export function attachmentTypeFor(documentType: string | null | undefined): string {
+  switch (documentType) {
+    case "bolletta": return "invoice";
+    case "f24": return "f24";
+    case "avviso_pagamento": case "tari": case "multa": return "notice";
+    default: return "other";
+  }
+}
 
 const STOPWORDS = new Set([
   "di", "del", "della", "dello", "dell", "dei", "degli", "delle", "da", "dal", "dalla", "dall", "dai",
@@ -49,7 +62,8 @@ function daysBetween(a: string, b: string) {
 /**
  * Scadenze già esistenti che potrebbero essere la stessa della proposta:
  * - titolo con le stesse parole significative (o uno contenuto nell'altro), oppure
- * - stessa categoria e stesso bene o persona, con data entro 7 giorni.
+ * - stessa categoria e stesso bene o persona, con data entro 7 giorni, oppure
+ * - stesso importo con data entro 7 giorni (tipico di una bolletta già inserita).
  * Al massimo 3, prima le più simili.
  */
 export function findPossibleDuplicates(draft: AiDraft, existing: readonly ExistingDeadline[]): PossibleDuplicate[] {
@@ -68,6 +82,9 @@ export function findPossibleDuplicates(draft: AiDraft, existing: readonly Existi
       out.push({ id: d.id, title: d.title, due_date: d.due_date, reason: "titolo simile", score: 2 + jaccard + (near ? 1 : 0) });
     } else if (d.category === draft.category && sameLink && near) {
       out.push({ id: d.id, title: d.title, due_date: d.due_date, reason: "stessa categoria e collegamento, data vicina", score: 1 });
+    } else if (near && draft.amount_expected !== null && d.amount_expected !== null && d.amount_expected !== undefined
+      && Math.abs(Number(d.amount_expected) - draft.amount_expected) < 0.005) {
+      out.push({ id: d.id, title: d.title, due_date: d.due_date, reason: "stesso importo, data vicina", score: 1.5 });
     }
   }
   return out

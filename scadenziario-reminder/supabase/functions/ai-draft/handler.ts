@@ -1,7 +1,9 @@
-// Edge Function ai-draft: dalla descrizione a parole a una PROPOSTA di scadenza.
-// Non scrive mai nelle scadenze: restituisce la proposta, l'utente la controlla e la salva nel modulo.
-// Ordine: utente collegato → quote (ai_reserve_request) → fornitore AI → validazione → registro costi.
-import { buildSystemPrompt, buildUserMessage, DRAFT_SCHEMA, TOOL_NAME, validateDraft, type Entity } from "../_shared/ai/draft.ts";
+// Edge Function ai-draft: da una descrizione a parole, o da una foto/PDF, a una PROPOSTA di scadenza.
+// Non scrive mai nelle scadenze e non conserva il documento: restituisce la proposta, l'utente la
+// controlla e la salva nel modulo (solo allora il documento diventa un allegato).
+// Ordine: utente collegato → controllo della richiesta → consenso (documenti) → quote → AI → validazione → registro.
+import { buildSystemPrompt, buildUserMessage, schemaFor, TOOL_NAME, validateDraft, type Entity, type Mode } from "../_shared/ai/draft.ts";
+import { checkDocument, type CheckedDocument } from "../_shared/ai/document.ts";
 import { estimateCostUsd, ProviderError, type AiProvider } from "../_shared/ai/providers.ts";
 
 export type Env = { supabaseUrl: string; serviceRoleKey: string };
@@ -15,6 +17,7 @@ const CORS = {
 const QUOTA_MESSAGES: Record<string, string> = {
   per_minute: "Troppe richieste in poco tempo: riprova tra un minuto.",
   per_day: "Hai raggiunto il limite giornaliero di richieste all'AI. Riprova domani.",
+  documents_per_day: "Hai raggiunto il limite giornaliero di documenti analizzati. Riprova domani o descrivi la scadenza a parole.",
   global_day: "Il servizio AI ha raggiunto il limite di oggi. Riprova domani.",
   budget: "Il budget mensile dell'AI è esaurito. Puoi comunque creare la scadenza a mano.",
   too_long: "Descrizione troppo lunga: accorciala un po'.",
@@ -52,6 +55,12 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
     return typeof user?.id === "string" ? user.id : null;
   }
 
+  async function hasDocumentConsent(userId: string): Promise<boolean> {
+    const res = await service(`ai_consents?select=user_id&user_id=eq.${encodeURIComponent(userId)}`);
+    if (!res.ok) throw new Error(`ai_consents: HTTP ${res.status}`);
+    return ((await res.json()) as unknown[]).length > 0;
+  }
+
   async function loadEntities(userId: string): Promise<Entity[]> {
     const res = await service(`entities?select=id,name,entity_type&user_id=eq.${encodeURIComponent(userId)}&order=name&limit=200`);
     if (!res.ok) throw new Error(`entities: HTTP ${res.status}`);
@@ -67,13 +76,25 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
 
     const body = await req.json().catch(() => null);
     const text = typeof body?.text === "string" ? body.text.trim() : "";
-    if (text.length < 3) return json({ error: "Scrivi qualche parola sulla scadenza da creare." }, 400);
+    const mode: Mode = body?.document ? "document" : "text";
+    let doc: CheckedDocument | undefined;
+    if (mode === "document") {
+      const checked = checkDocument(body.document);
+      if (!checked.ok) return json({ error: checked.error }, checked.status);
+      doc = checked.doc;
+    } else if (text.length < 3) {
+      return json({ error: "Scrivi qualche parola sulla scadenza da creare." }, 400);
+    }
 
     const provider = getProvider();
     if (!provider) return json({ error: "La creazione con l'AI non è ancora configurata." }, 503);
 
+    if (mode === "document" && !(await hasDocumentConsent(userId))) {
+      return json({ error: "Per analizzare un documento serve prima il tuo consenso.", reason: "consent_required" }, 403);
+    }
+
     const [reservation] = await rpc<{ request_id: string | null; reason: string | null }[]>("ai_reserve_request", {
-      p_user_id: userId, p_kind: "text", p_input_chars: text.length,
+      p_user_id: userId, p_kind: mode, p_input_chars: text.length,
     });
     if (!reservation?.request_id) {
       const reason = reservation?.reason ?? "disabled";
@@ -92,11 +113,12 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
       const today = romeToday(now());
       const entities = await loadEntities(userId);
       const result = await provider.generate({
-        system: buildSystemPrompt(today, entities),
-        user: buildUserMessage(text),
+        system: buildSystemPrompt(today, entities, mode),
+        user: buildUserMessage(text, mode),
         toolName: TOOL_NAME,
-        schema: DRAFT_SCHEMA as unknown as Record<string, unknown>,
-        maxOutputTokens: 700,
+        schema: schemaFor(mode) as unknown as Record<string, unknown>,
+        maxOutputTokens: mode === "document" ? 900 : 700,
+        attachment: doc ? { kind: doc.kind, mediaType: doc.mediaType, base64: doc.base64 } : undefined,
       });
       const checked = validateDraft(result.data, { today, entities });
       if (!checked.ok) {
@@ -104,7 +126,7 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
         return json({ error: checked.error }, 422);
       }
       await finish("ok", result.inputTokens, result.outputTokens, null);
-      return json({ draft: checked.draft, warnings: checked.warnings, provider: provider.name, model: provider.model });
+      return json({ draft: checked.draft, warnings: checked.warnings, document: checked.document, provider: provider.name, model: provider.model });
     } catch (e) {
       const usage = (e as { usage?: { inputTokens: number; outputTokens: number } }).usage;
       const message = e instanceof ProviderError ? e.message : `interno: ${(e as Error).message}`;

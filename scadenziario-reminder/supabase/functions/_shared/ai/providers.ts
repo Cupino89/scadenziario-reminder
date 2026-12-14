@@ -5,13 +5,37 @@
 //   ANTHROPIC_API_KEY / OPENAI_API_KEY = la chiave del fornitore scelto
 // Codice puro: nessuna dipendenza, gira in Deno e in Node (test con risposte simulate).
 
+/** Documento da far leggere al modello (già controllato da _shared/ai/document.ts). */
+export type Attachment = { kind: "image" | "pdf"; mediaType: string; base64: string };
+
 export type StructuredRequest = {
   system: string;
   user: string;
   toolName: string;
   schema: Record<string, unknown>;
   maxOutputTokens: number;
+  attachment?: Attachment;
 };
+
+/** Contenuto del messaggio utente per Anthropic: prima il documento, poi il testo. */
+export function anthropicUserContent(req: StructuredRequest) {
+  const a = req.attachment;
+  if (!a) return req.user;
+  const block = a.kind === "pdf"
+    ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: a.base64 } }
+    : { type: "image", source: { type: "base64", media_type: a.mediaType, data: a.base64 } };
+  return [block, { type: "text", text: req.user }];
+}
+
+/** Contenuto del messaggio utente per OpenAI Chat Completions. */
+export function openaiUserContent(req: StructuredRequest) {
+  const a = req.attachment;
+  if (!a) return req.user;
+  const part = a.kind === "pdf"
+    ? { type: "file", file: { filename: "documento.pdf", file_data: `data:application/pdf;base64,${a.base64}` } }
+    : { type: "image_url", image_url: { url: `data:${a.mediaType};base64,${a.base64}` } };
+  return [{ type: "text", text: req.user }, part];
+}
 
 export type StructuredResult = { data: unknown; inputTokens: number; outputTokens: number };
 
@@ -45,7 +69,8 @@ export function estimateCostUsd(model: string, inputTokens: number, outputTokens
 }
 
 type Http = typeof fetch;
-const TIMEOUT_MS = 25_000;
+// I documenti richiedono più tempo del solo testo.
+const TIMEOUT_MS = 45_000;
 
 async function postJson(http: Http, url: string, headers: Record<string, string>, body: unknown) {
   const ctrl = new AbortController();
@@ -87,7 +112,7 @@ export function anthropicProvider(apiKey: string, model: string, http: Http = fe
           model,
           max_tokens: req.maxOutputTokens,
           system: req.system,
-          messages: [{ role: "user", content: req.user }],
+          messages: [{ role: "user", content: anthropicUserContent(req) }],
           tools: [{ name: req.toolName, description: "Proposta di scadenza da mostrare all'utente.", input_schema: req.schema }],
           tool_choice: { type: "tool", name: req.toolName },
         });
@@ -111,7 +136,7 @@ export function openaiProvider(apiKey: string, model: string, http: Http = fetch
         {
           model,
           max_completion_tokens: req.maxOutputTokens,
-          messages: [{ role: "system", content: req.system }, { role: "user", content: req.user }],
+          messages: [{ role: "system", content: req.system }, { role: "user", content: openaiUserContent(req) }],
           response_format: { type: "json_schema", json_schema: { name: req.toolName, strict: true, schema: req.schema } },
         });
       const usage = { inputTokens: Number(out?.usage?.prompt_tokens ?? 0), outputTokens: Number(out?.usage?.completion_tokens ?? 0) };
