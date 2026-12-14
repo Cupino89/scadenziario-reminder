@@ -69,7 +69,57 @@ export default function CalendarFeedSettings() {
     }
   }
 
-  const googleLink = feed ? `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(feedUrl(feed.token).replace(/^https:/, "webcal:"))}` : "";
+  // Pagina "Aggiungi da URL" di Google Calendar sul web. L'app Android di Google Calendar non sa
+  // aggiungere calendari tramite indirizzo: il collegamento va aperto in Chrome come sito desktop.
+  const googleAddByUrl = "https://calendar.google.com/calendar/u/0/r/settings/addbyurl";
+  const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
+  async function copyAndOpen() {
+    await copy();
+    window.open(googleAddByUrl, "_blank", "noopener,noreferrer");
+  }
+
+  const syncStep = (
+    <li>
+      Sul telefono, nell’app <strong>Google Calendar</strong>: menu ☰ → <strong>Impostazioni</strong> → il tuo account →{" "}
+      <strong>Mostra altro</strong> → <strong>Scadenziario</strong> → attiva <strong>Sincronizza</strong>. Senza questo
+      passaggio l’app del telefono non lo mostra (e nemmeno il calendario Samsung).
+    </li>
+  );
+  const phoneSteps = (
+    <details className="mt-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-600" open={isAndroid}>
+      <summary className="cursor-pointer font-medium text-slate-800">Come aggiungerlo dal telefono (Android)</summary>
+      <ol className="mt-2 list-decimal space-y-1 pl-5">
+        <li>Premi <strong>Copia indirizzo</strong>.</li>
+        <li>
+          Apri <strong>Chrome</strong> (non l’app Calendar), vai su <strong>calendar.google.com</strong> e dal menu ⋮ attiva{" "}
+          <strong>Sito desktop</strong>: altrimenti Chrome ti rimanda all’app, che non permette di aggiungere calendari da indirizzo.
+        </li>
+        <li>
+          Controlla in alto a destra di essere nell’account giusto, poi a sinistra accanto ad <strong>Altri calendari</strong> premi{" "}
+          <strong>+</strong> → <strong>Da URL</strong>, incolla e premi <strong>Aggiungi calendario</strong>.
+        </li>
+        {syncStep}
+      </ol>
+      <p className="mt-2">
+        In alternativa, solo per il telefono: l’app <strong>ICSx⁵</strong> (Google Play o F-Droid) si abbona direttamente
+        all’indirizzo e mostra le scadenze in qualunque calendario del telefono, senza passare dai server di Google.
+      </p>
+    </details>
+  );
+  const computerSteps = (
+    <details className="mt-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-600" open={!isAndroid}>
+      <summary className="cursor-pointer font-medium text-slate-800">Come aggiungerlo dal computer</summary>
+      <ol className="mt-2 list-decimal space-y-1 pl-5">
+        <li>
+          Premi <strong>Copia indirizzo e apri Google Calendar</strong>: si apre la pagina <strong>Da URL</strong> con l’account
+          principale (se ne usi un altro, cambialo in alto a destra).
+        </li>
+        <li>Incolla l’indirizzo e premi <strong>Aggiungi calendario</strong>.</li>
+        {syncStep}
+      </ol>
+    </details>
+  );
 
   return (
     <div className="card mt-5 p-4">
@@ -97,18 +147,14 @@ export default function CalendarFeedSettings() {
             <input className="input mt-1 font-mono text-xs" readOnly value={feedUrl(feed.token)} onFocus={(e) => e.currentTarget.select()} />
           </label>
           <div className="mt-3 flex flex-wrap gap-2">
-            <a className="button-primary" href={googleLink} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={18} /> Aggiungi a Google Calendar
-            </a>
-            <button className="button-secondary" onClick={() => void copy()}>
+            <button className="button-primary" onClick={() => void copy()}>
               <Copy size={18} /> Copia indirizzo
             </button>
+            <button className="button-secondary" onClick={() => void copyAndOpen()}>
+              <ExternalLink size={18} /> Copia indirizzo e apri Google Calendar
+            </button>
           </div>
-          <p className="mt-3 text-sm text-slate-500">
-            Se il pulsante non funziona: da computer apri Google Calendar → <em>Altri calendari</em> → <em>+</em> →{" "}
-            <em>Da URL</em> e incolla l’indirizzo. Poi sul telefono, nell’app Google Calendar, attiva il calendario
-            “Scadenziario” nelle impostazioni.
-          </p>
+          {isAndroid ? <>{phoneSteps}{computerSteps}</> : <>{computerSteps}{phoneSteps}</>}
           <p className="mt-2 text-sm text-slate-500">
             {feed.last_access_at
               ? `Ultimo aggiornamento scaricato da un calendario: ${when(feed.last_access_at)}.`
