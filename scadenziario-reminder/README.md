@@ -77,6 +77,18 @@ L'app è installabile su Android come PWA: manifest con icone PNG (192, 512 e ma
 - Per forzare la pulizia delle copie salvate dopo un cambio importante, aumentare `VERSION` in `public/sw.js`.
 - Il service worker si registra solo in produzione. Test: `python3 tests/service-worker.py` (richiede Playwright e Chrome).
 
+## Esportazione completa
+
+Dalla pagina **Esporta** si scarica un unico file `Scadenziario-esportazione-AAAA-MM-GG.zip`, creato nel browser con i dati dell'utente collegato:
+
+- `LEGGIMI.txt` con data, conteggi ed eventuali file non scaricati;
+- `scadenze.csv`, `occorrenze.csv`, `pagamenti.csv`, `documenti.csv`, `persone-e-beni.csv` per Excel in italiano (punto e virgola, virgola decimale, date gg/mm/aaaa, UTF-8 con BOM; i testi che inizierebbero con `= + - @` sono protetti con un apostrofo);
+- `riepilogo.csv` con il totale pagato per anno e categoria;
+- `dati-completi.json` con le tabelle complete, per un eventuale ripristino;
+- `documenti/<scadenza>_<id>/` con ricevute e documenti, e `documenti/non-collegati/` per i file presenti nel deposito ma non collegati a niente.
+
+Lo ZIP è scritto senza librerie esterne (`src/lib/export/zip.ts`, file non compressi, nomi UTF-8). Test: `tests/export.test.cjs` (lo ZIP prodotto viene verificato con `zipfile` di Python).
+
 ## Notifiche push
 
 I promemoria arrivano anche a telefono bloccato (Web Push). Si attivano da **Notifiche → Notifiche sul telefono**, una volta per ogni dispositivo; il pulsante "Invia notifica di prova" verifica il collegamento.
