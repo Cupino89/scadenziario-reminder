@@ -93,7 +93,7 @@ export default function DashboardPage() {
   return <AuthGuard><AppShell>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-3xl font-bold">Dashboard</h1><p className="text-slate-500">Scadenze da gestire e pagamenti, in un unico posto.</p></div>
-      <Link href="/deadlines/new" className="button-primary">+ Nuova scadenza</Link>
+      <div className="flex flex-wrap gap-2"><Link href="/deadlines/new?ai=1" className="button-secondary">✨ Crea con AI</Link><Link href="/deadlines/new" className="button-primary">+ Nuova scadenza</Link></div>
     </div>
     <div className="card mt-6 grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-5">
       <label className="text-sm">Cerca<input className="input mt-1" placeholder="Titolo, categoria, persona o bene" value={query} onChange={e => setQuery(e.target.value)} /></label>
