@@ -61,6 +61,7 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 - upload ricevute;
 - signed URL temporanei;
 - storico pagamenti;
+- riepilogo di spese e previsioni;
 - manifest PWA installabile.
 
 ## Ricorrenze
@@ -90,6 +91,18 @@ Dalla pagina **Esporta** si scarica un unico file `Scadenziario-esportazione-AAA
 - `documenti/<scadenza>_<id>/` con ricevute e documenti, e `documenti/non-collegati/` per i file presenti nel deposito ma non collegati a niente.
 
 Lo ZIP è scritto senza librerie esterne (`src/lib/export/zip.ts`, file non compressi, nomi UTF-8). Test: `tests/export.test.cjs` (lo ZIP prodotto viene verificato con `zipfile` di Python).
+
+## Riepilogo
+
+La pagina **Riepilogo** mostra, per l'anno scelto:
+
+- quanto è stato pagato e la variazione rispetto allo stesso periodo dell'anno prima (per gli anni passati, rispetto all'intero anno precedente); i pagamenti senza importo sono contati ma esclusi dai totali;
+- quanto c'è da pagare nei prossimi 30 giorni e le scadenze già passate e non pagate;
+- il pagato per categoria, con il valore dell'anno prima;
+- la previsione dei prossimi 12 mesi: occorrenze aperte più ricorrenze future calcolate con la stessa regola del calendario (giorno di riferimento), con l'importo previsto attuale; toccando un mese si vedono le scadenze;
+- il confronto previsto contro pagato per ogni scadenza con un importo previsto.
+
+Le scadenze nel cestino sono escluse, come nella pagina Pagamenti. I dati futuri arrivano dalla funzione `my_upcoming_deadlines` (migrazione `20261214110336`), i calcoli sono in `src/lib/summary.ts`. Test: `tests/summary.test.cjs`.
 
 ## Calendario in abbonamento
 
