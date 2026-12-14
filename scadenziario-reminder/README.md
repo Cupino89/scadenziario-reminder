@@ -77,6 +77,18 @@ L'app è installabile su Android come PWA: manifest con icone PNG (192, 512 e ma
 - Per forzare la pulizia delle copie salvate dopo un cambio importante, aumentare `VERSION` in `public/sw.js`.
 - Il service worker si registra solo in produzione. Test: `python3 tests/service-worker.py` (richiede Playwright e Chrome).
 
+## Notifiche push
+
+I promemoria arrivano anche a telefono bloccato (Web Push). Si attivano da **Notifiche → Notifiche sul telefono**, una volta per ogni dispositivo; il pulsante "Invia notifica di prova" verifica il collegamento.
+
+- **Cosa arriva:** gli stessi promemoria della pagina Notifiche (preavvisi impostati in ogni scadenza), solo quelli di oggi o di ieri, mai due volte allo stesso dispositivo. Toccando la notifica si apre la scadenza.
+- **Quando:** ogni mattina con il job `push-reminders-daily` (09:05 UTC = 10:05, 11:05 con l'ora legale), cinque minuti dopo Telegram, che resta attivo in parallelo.
+- **Come funziona:** la Edge Function `push-reminders` crea i promemoria maturati (`generate_due_reminders`), legge quelli da inviare (`pending_push_deliveries`), cifra e firma ogni messaggio (`supabase/functions/_shared/webpush.ts`, RFC 8291 e RFC 8292, senza librerie esterne) e registra l'esito (`record_push_result`). Un invio fallito viene ritentato il giorno dopo; un dispositivo revocato (HTTP 404/410) viene rimosso.
+- **Segreti:** nessuno da configurare. Il segreto del job è generato dal database e le chiavi VAPID dalla funzione al primo avvio; stanno entrambi nel Vault di Supabase (`push_cron_secret`, `push_vapid_keys`) e li legge solo il server.
+- **Test:** `node tests/webpush.test.mjs` (cifratura confrontata con l'esempio ufficiale RFC 8291), `node tests/push-reminders.test.mjs` (funzione con Supabase e servizi push simulati), `python3 tests/service-worker.py` (notifica mostrata dal service worker in Chrome).
+
+Se un giorno servisse sostituire le chiavi VAPID, tutti i dispositivi andrebbero riattivati: per questo `store_push_vapid_keys` non sovrascrive mai chiavi esistenti.
+
 ## Struttura del backend
 
 ```
@@ -84,6 +96,8 @@ supabase/
   schema.sql            istantanea completa del database (tabelle, RLS, funzioni, trigger, permessi, storage, job)
   migrations/           modifiche successive al blocco 4, in ordine
   functions/
+    _shared/webpush.ts  cifratura e firma VAPID dei messaggi push
+    push-reminders/     notifiche push giornaliere e di prova (verify_jwt = false)
     telegram-reminders/ promemoria Telegram giornaliero (chiamato dal job pianificato)
     telegram-test/      invia un messaggio di prova per verificare il collegamento
   storage_policies.sql  solo le policy del bucket receipts (già incluse in schema.sql)
@@ -104,6 +118,7 @@ Serve solo se il progetto Supabase va ricostruito da zero (nuovo progetto, proge
    supabase link --project-ref <PROJECT_REF>
    supabase functions deploy telegram-reminders
    supabase functions deploy telegram-test
+   supabase functions deploy push-reminders --no-verify-jwt
    ```
    In alternativa si possono creare dal pannello incollando i due `index.ts`.
 5. **Auth.** In *Authentication → URL Configuration* impostare il dominio Vercel come Site URL e aggiungere `https://<dominio>/reset-password` tra i Redirect URL. Creare il proprio utente.

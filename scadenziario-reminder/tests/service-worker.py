@@ -3,7 +3,8 @@
 Crea un sito finto in una cartella temporanea con i file di public/, una pagina
 "/" e "/dashboard/" e un file statico in /_next/static/, poi verifica: precache,
 copia delle pagine, funzionamento offline, nessun salvataggio di risposte RSC,
-rete prima della cache, pulizia delle cache al cambio di VERSION, manifest e icone.
+rete prima della cache, pulizia delle cache al cambio di VERSION, manifest e icone,
+notifiche push (messaggio consegnato via CDP come farebbe il servizio push).
 
 Uso (serve Playwright per Python e un Chrome/Chromium):
     python3 tests/service-worker.py [percorso/chrome]
@@ -45,6 +46,9 @@ class H(http.server.SimpleHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(SITE)))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 B = f"http://127.0.0.1:{server.server_port}"
+import re, json
+V = re.search(r'const VERSION = "(v\d+)"', (SITE / "sw.js").read_text()).group(1)
+V_NEXT = "v" + str(int(V[1:]) + 1)
 ok = True
 
 def check(name, cond, extra=""):
@@ -68,9 +72,9 @@ try:
         controlled = page.evaluate("!!navigator.serviceWorker.controller")
         check("service worker attivo e controlla la pagina", controlled)
         keys = page.evaluate("caches.keys()")
-        check("cache create con il nome versionato", set(keys) >= {"scadenziario-static-v1", "scadenziario-pages-v1"}, ",".join(keys))
-        pre = page.evaluate("caches.open('scadenziario-static-v1').then(c=>c.keys()).then(r=>r.map(x=>new URL(x.url).pathname))")
-        check("precache: offline, manifest, icone", {"/offline.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon.svg"} <= set(pre), ",".join(sorted(pre)))
+        check("cache create con il nome versionato", set(keys) >= {f"scadenziario-static-{V}", f"scadenziario-pages-{V}"}, ",".join(keys))
+        pre = page.evaluate(f"caches.open('scadenziario-static-{V}').then(c=>c.keys()).then(r=>r.map(x=>new URL(x.url).pathname))")
+        check("precache: offline, manifest, icone", {"/offline.html", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon.svg", "/badge-96.png"} <= set(pre), ",".join(sorted(pre)))
         static = page.evaluate("caches.match('/_next/static/chunks/app-abc123.js').then(r=>!!r)")
         check("file statico Next salvato", static)
 
@@ -96,13 +100,13 @@ try:
 
         # 5) cambio VERSION → le cache vecchie vengono cancellate
         sw = (SITE / "sw.js").read_text()
-        (SITE / "sw.js").write_text(sw.replace('const VERSION = "v1";', 'const VERSION = "v2";'))
+        (SITE / "sw.js").write_text(sw.replace(f'const VERSION = "{V}";', f'const VERSION = "{V_NEXT}";'))
         page.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update())")
         for _ in range(40):
             keys2 = page.evaluate("caches.keys()")
-            if "scadenziario-static-v2" in keys2 and not any(k.endswith("-v1") for k in keys2): break
+            if f"scadenziario-static-{V_NEXT}" in keys2 and not any(k.endswith(f"-{V}") for k in keys2): break
             time.sleep(0.25)
-        check("aggiornamento: cache v1 eliminate, v2 create", not any(k.endswith("-v1") for k in keys2) and "scadenziario-static-v2" in keys2, ",".join(keys2))
+        check(f"aggiornamento: cache {V} eliminate, {V_NEXT} create", not any(k.endswith(f"-{V}") for k in keys2) and f"scadenziario-static-{V_NEXT}" in keys2, ",".join(keys2))
 
         # 6) manifest valido e icone raggiungibili
         man = page.evaluate("fetch('/manifest.webmanifest').then(r=>r.json())")
@@ -111,6 +115,44 @@ try:
         for i in man["icons"]:
             st = page.evaluate(f"fetch('{i['src']}').then(r=>r.status)")
             check(f"icona raggiungibile {i['src']}", st == 200)
+
+        # 7) Notifiche push: messaggio consegnato al service worker come farebbe il servizio push.
+        ctx.grant_permissions(["notifications"], origin=B)
+        cdp = ctx.new_cdp_session(page)
+        regs = []
+        cdp.on("ServiceWorker.workerRegistrationUpdated", lambda e: regs.extend(e["registrations"]))
+        cdp.send("ServiceWorker.enable")
+        for _ in range(40):
+            if regs: break
+            page.wait_for_timeout(100)
+        reg_id = next(r["registrationId"] for r in regs if r["scopeURL"].startswith(B))
+
+        def push(data, done=None):
+            cdp.send("ServiceWorker.deliverPushMessage", {"origin": B, "registrationId": reg_id, "data": json.dumps(data)})
+            for _ in range(40):
+                notes = page.evaluate("""navigator.serviceWorker.ready.then(r => r.getNotifications())
+                  .then(ns => ns.map(n => ({title: n.title, body: n.body, tag: n.tag, icon: n.icon, badge: n.badge, url: n.data && n.data.url})))""")
+                mine = [n for n in notes if n["tag"] == data.get("tag")]
+                if mine and (done is None or done(mine)): return notes
+                page.wait_for_timeout(100)
+            return notes
+
+        notes = push({"title": "Scade domani: Bollo auto", "body": "Scadenza del 15/12/2026. Tocca per aprirla.",
+                      "url": "/deadlines/d1", "tag": "promemoria-1"})
+        n = next((x for x in notes if x["tag"] == "promemoria-1"), None)
+        check("push: notifica mostrata con titolo e testo", n and n["title"] == "Scade domani: Bollo auto" and n["body"].startswith("Scadenza del 15/12"), str(n))
+        check("push: icona e icona della barra di stato", n and n["icon"].endswith("/icon-192.png") and n["badge"].endswith("/badge-96.png"))
+        check("push: pagina da aprire sullo stesso sito", n and n["url"] == B + "/deadlines/d1", n and n["url"])
+        notes = push({"title": "X", "body": "Y", "url": "https://sito-esterno.example/phishing", "tag": "esterno"})
+        n = next((x for x in notes if x["tag"] == "esterno"), None)
+        check("push: indirizzi esterni sostituiti con la dashboard", n and n["url"] == B + "/dashboard", n and n["url"])
+        notes = push({"tag": "vuota"})
+        n = next((x for x in notes if x["tag"] == "vuota"), None)
+        check("push: messaggio senza titolo → titolo dell'app", n and n["title"] == "Scadenziario")
+        notes = push({"title": "Scade domani: Bollo auto (aggiornata)", "body": "Z", "url": "/deadlines/d1", "tag": "promemoria-1"},
+                     done=lambda mine: any(x["title"].endswith("(aggiornata)") for x in mine))
+        same = [x for x in notes if x["tag"] == "promemoria-1"]
+        check("push: stesso promemoria sostituisce la notifica, non la duplica", len(same) == 1 and same[0]["title"].endswith("(aggiornata)"))
         check("nessun errore in console", not errors, "; ".join(errors))
         browser.close()
 finally:
