@@ -6,7 +6,8 @@
 -- 2026-12-14 con le migrazioni delle notifiche push (20261214083359,
 -- 20261214083748, 20261214083942), del calendario (20261214093932) e del giorno di
 -- riferimento delle ricorrenze (20261214103825), dell'orario dei promemoria (20261214105756)
--- del riepilogo (20261214110336) e dell'importo previsto per occorrenza (20261214134548).
+-- del riepilogo (20261214110336) e dell'importo previsto per occorrenza (20261214134548)
+-- e del controllo sui giorni di promemoria (20261214135942).
 --
 -- A COSA SERVE
 --   Ricreare da zero il database su un progetto Supabase NUOVO e VUOTO.
@@ -159,6 +160,8 @@ alter table public.deadlines add constraint deadlines_recurrence_unit_check CHEC
 alter table public.deadlines add constraint deadlines_status_check CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text])));
 alter table public.deadlines add constraint deadlines_trash_state_check CHECK ((((deleted_at IS NULL) AND (status_before_trash IS NULL)) OR ((deleted_at IS NOT NULL) AND (status_before_trash = ANY (ARRAY['open'::text, 'paid'::text, 'cancelled'::text, 'not_applicable'::text])) AND (status = 'cancelled'::text) AND (NOT is_active))));
 alter table public.deadlines add constraint deadlines_anchor_day_check CHECK (((anchor_day >= 1) AND (anchor_day <= 31)));
+-- Giorni di promemoria (migrazione 20261214135942): interi 0–365, nessun valore vuoto, al massimo 10; lista vuota = nessun promemoria.
+alter table public.deadlines add constraint deadlines_reminder_days_check CHECK (cardinality(reminder_days) <= 10 AND array_position(reminder_days, NULL) IS NULL AND 0 <= ALL(reminder_days) AND 365 >= ALL(reminder_days));
 alter table public.deadlines add constraint deadlines_pkey PRIMARY KEY (id);
 alter table public.entities add constraint entities_entity_type_check CHECK ((entity_type = ANY (ARRAY['person'::text, 'property'::text, 'vehicle'::text, 'organization'::text, 'contract'::text, 'other'::text])));
 alter table public.entities add constraint entities_name_check CHECK (((length(TRIM(BOTH FROM name)) >= 1) AND (length(TRIM(BOTH FROM name)) <= 120)));

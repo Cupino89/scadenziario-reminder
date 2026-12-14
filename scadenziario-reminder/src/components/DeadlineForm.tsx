@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import type { Deadline, Entity } from "@/lib/types";
+import {
+  DEFAULT_REMINDER_DAYS, MAX_REMINDERS, REMINDER_PRESETS, normalizeReminderDays, parseCustomReminderDay,
+  reminderDayLabel, reminderSummary, toggleReminderDay,
+} from "@/lib/reminderDays";
 
 const categories = ["Tasse", "Auto", "Casa", "Assicurazioni", "Documenti", "Utenze", "Altro"];
 
@@ -18,12 +22,16 @@ export default function DeadlineForm({ initial }: { initial?: Deadline }) {
     recurrence_unit: initial?.recurrence_unit ?? "months",
     amount_expected: initial?.amount_expected?.toString() ?? "",
     notes: initial?.notes ?? "",
-    reminder_days: initial?.reminder_days?.join(",") ?? "14,3,1",
     is_active: initial?.is_active ?? true,
     entity_id: initial?.entity_id ?? "",
     owner_id: (initial as Deadline & { owner_id?: string | null })?.owner_id ?? "",
     asset_id: (initial as Deadline & { asset_id?: string | null })?.asset_id ?? "",
   });
+  const [reminderDays, setReminderDays] = useState<number[]>(
+    initial ? normalizeReminderDays(initial.reminder_days ?? []) : DEFAULT_REMINDER_DAYS,
+  );
+  const [customDay, setCustomDay] = useState("");
+  const [customError, setCustomError] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [entities, setEntities] = useState<Entity[]>([]);
@@ -31,6 +39,25 @@ export default function DeadlineForm({ initial }: { initial?: Deadline }) {
 
   function update(name: string, value: string | boolean) {
     setForm((prev) => ({ ...prev, [name]: value }));
+  }
+
+  function addCustomDay() {
+    const parsed = parseCustomReminderDay(customDay);
+    if ("error" in parsed) {
+      setCustomError(parsed.error);
+      return;
+    }
+    if (reminderDays.includes(parsed.day)) {
+      setCustomError("Questo anticipo è già selezionato.");
+      return;
+    }
+    if (reminderDays.length >= MAX_REMINDERS) {
+      setCustomError(`Al massimo ${MAX_REMINDERS} promemoria per scadenza.`);
+      return;
+    }
+    setReminderDays(toggleReminderDay(reminderDays, parsed.day));
+    setCustomDay("");
+    setCustomError("");
   }
 
   async function submit(event: React.FormEvent) {
@@ -61,10 +88,7 @@ export default function DeadlineForm({ initial }: { initial?: Deadline }) {
       recurrence_unit: form.recurrence === "custom" ? form.recurrence_unit : null,
       amount_expected: form.amount_expected ? Number(form.amount_expected.replace(",", ".")) : null,
       notes: form.notes.trim() || null,
-      reminder_days: form.reminder_days
-        .split(",")
-        .map((n) => Number(n.trim()))
-        .filter((n) => Number.isFinite(n)),
+      reminder_days: normalizeReminderDays(reminderDays),
       is_active: form.is_active,
       entity_id: form.asset_id || form.owner_id || null,
       owner_id: form.owner_id || null,
@@ -157,10 +181,53 @@ export default function DeadlineForm({ initial }: { initial?: Deadline }) {
           <input className="input" inputMode="decimal" value={form.amount_expected} onChange={(e) => update("amount_expected", e.target.value)} placeholder="Es. 250,00" />
         </Field>
 
-        <Field label="Promemoria, giorni prima">
-          <input className="input" value={form.reminder_days} onChange={(e) => update("reminder_days", e.target.value)} placeholder="14,3,1" />
-        </Field>
       </div>
+
+      <fieldset>
+        <legend className="mb-2 block text-sm font-medium">Promemoria, quanto prima avvisarti</legend>
+        <div className="flex flex-wrap gap-2">
+          {[...REMINDER_PRESETS, ...reminderDays.filter((d) => !(REMINDER_PRESETS as readonly number[]).includes(d))]
+            .sort((a, b) => b - a)
+            .map((day) => {
+              const on = reminderDays.includes(day);
+              const custom = !(REMINDER_PRESETS as readonly number[]).includes(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={custom ? `${reminderDayLabel(day)}, personalizzato: tocca per toglierlo` : undefined}
+                  onClick={() => setReminderDays(toggleReminderDay(reminderDays, day))}
+                  disabled={!on && reminderDays.length >= MAX_REMINDERS}
+                  className={`min-h-11 rounded-full border px-4 text-sm font-medium transition ${
+                    on ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-slate-500"
+                  } disabled:opacity-40`}
+                >
+                  {on ? "✓ " : ""}{reminderDayLabel(day)}{custom ? " ×" : ""}
+                </button>
+              );
+            })}
+        </div>
+        <div className="mt-3 flex flex-wrap items-start gap-2">
+          <label className="sr-only" htmlFor="custom-reminder">Anticipo personalizzato in giorni</label>
+          <input
+            id="custom-reminder"
+            className="input w-40"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={365}
+            step={1}
+            placeholder="Altro, in giorni"
+            value={customDay}
+            onChange={(e) => { setCustomDay(e.target.value); setCustomError(""); }}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustomDay(); } }}
+          />
+          <button type="button" className="button-secondary min-h-11" onClick={addCustomDay}>+ Personalizzato</button>
+        </div>
+        {customError && <p className="mt-1 text-sm text-red-600">{customError}</p>}
+        <p className="mt-2 text-sm text-slate-500" aria-live="polite">{reminderSummary(reminderDays)}</p>
+      </fieldset>
 
       <Field label="Note">
         <textarea className="input min-h-28" value={form.notes} onChange={(e) => update("notes", e.target.value)} />

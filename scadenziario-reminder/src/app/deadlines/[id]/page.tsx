@@ -21,6 +21,7 @@ import { addDocument, documentError, validateDocument } from "@/lib/attachments"
 import { supabase } from "@/lib/supabase";
 import type { Deadline, DeadlineOccurrence, DeadlineStatus, Payment } from "@/lib/types";
 import { daysUntil, formatCurrency, formatDateIT } from "@/lib/date";
+import { reminderListText } from "@/lib/reminderDays";
 
 function getStatusLabel(deadline: Deadline): string {
   if (deadline.status === "paid") return "Pagata";
@@ -396,7 +397,7 @@ export default function DeadlineDetailPage() {
                   <Info label="Ricorrenza" value={deadline.recurrence} />
                   <Info
                     label="Promemoria"
-                    value={`${deadline.reminder_days.join(", ")} giorni`}
+                    value={reminderListText(deadline.reminder_days ?? [])}
                   />
                   <Info label="Stato" value={getStatusLabel(deadline)} />
                 </dl>
