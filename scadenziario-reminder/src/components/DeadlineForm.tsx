@@ -11,24 +11,33 @@ import {
 
 const categories = ["Tasse", "Auto", "Casa", "Assicurazioni", "Documenti", "Utenze", "Altro"];
 
-export default function DeadlineForm({ initial }: { initial?: Deadline }) {
+/** Valori iniziali per una scadenza NUOVA (es. proposta dell'AI). Per modificare si usa `initial`. */
+export type DeadlinePrefill = Partial<{
+  title: string; category: string; due_date: string | null; recurrence: string;
+  recurrence_interval: number | null; recurrence_unit: string | null; amount_expected: number | null;
+  notes: string | null; reminder_days: number[]; owner_id: string | null; asset_id: string | null;
+}>;
+
+export default function DeadlineForm({ initial, prefill }: { initial?: Deadline; prefill?: DeadlinePrefill }) {
+  const p = initial ? undefined : prefill;
   const router = useRouter();
   const [form, setForm] = useState({
-    title: initial?.title ?? "",
-    category: initial?.category ?? "Tasse",
-    due_date: initial?.due_date ?? "",
-    recurrence: initial?.recurrence ?? "none",
-    recurrence_interval: initial?.recurrence_interval?.toString() ?? "1",
-    recurrence_unit: initial?.recurrence_unit ?? "months",
-    amount_expected: initial?.amount_expected?.toString() ?? "",
-    notes: initial?.notes ?? "",
+    title: initial?.title ?? p?.title ?? "",
+    category: initial?.category ?? (p?.category && categories.includes(p.category) ? p.category : "Tasse"),
+    due_date: initial?.due_date ?? p?.due_date ?? "",
+    recurrence: initial?.recurrence ?? p?.recurrence ?? "none",
+    recurrence_interval: initial?.recurrence_interval?.toString() ?? p?.recurrence_interval?.toString() ?? "1",
+    recurrence_unit: initial?.recurrence_unit ?? p?.recurrence_unit ?? "months",
+    amount_expected: initial?.amount_expected?.toString() ?? p?.amount_expected?.toString().replace(".", ",") ?? "",
+    notes: initial?.notes ?? p?.notes ?? "",
     is_active: initial?.is_active ?? true,
     entity_id: initial?.entity_id ?? "",
-    owner_id: (initial as Deadline & { owner_id?: string | null })?.owner_id ?? "",
-    asset_id: (initial as Deadline & { asset_id?: string | null })?.asset_id ?? "",
+    owner_id: (initial as Deadline & { owner_id?: string | null })?.owner_id ?? p?.owner_id ?? "",
+    asset_id: (initial as Deadline & { asset_id?: string | null })?.asset_id ?? p?.asset_id ?? "",
   });
   const [reminderDays, setReminderDays] = useState<number[]>(
-    initial ? normalizeReminderDays(initial.reminder_days ?? []) : DEFAULT_REMINDER_DAYS,
+    initial ? normalizeReminderDays(initial.reminder_days ?? [])
+      : p?.reminder_days ? normalizeReminderDays(p.reminder_days) : DEFAULT_REMINDER_DAYS,
   );
   const [customDay, setCustomDay] = useState("");
   const [customError, setCustomError] = useState("");

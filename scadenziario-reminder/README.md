@@ -64,6 +64,21 @@ Questo permette all'utente autenticato di gestire solo file il cui percorso iniz
 - riepilogo di spese e previsioni;
 - manifest PWA installabile.
 
+## Creazione con l'AI
+
+Nella pagina **Nuova scadenza** (o con **✨ Crea con AI** nella dashboard) si descrive la scadenza a parole, anche dettandola con il microfono della tastiera. L'AI **propone** i campi del modulo; l'utente li controlla e salva come sempre. L'AI non scrive mai nel database delle scadenze.
+
+- **Edge Function `ai-draft`** (`verify_jwt = false`, controlla da sé il token dell'utente): quote → fornitore AI → validazione di ogni campo → registro dei costi. La risposta contiene la proposta e gli avvisi da controllare.
+- **Fornitore intercambiabile** (`supabase/functions/_shared/ai/providers.ts`), scelto dai segreti della funzione:
+  - `AI_PROVIDER` = `anthropic` (predefinito) oppure `openai`;
+  - `ANTHROPIC_API_KEY` oppure `OPENAI_API_KEY`;
+  - `AI_MODEL` facoltativo (predefiniti `claude-haiku-5-5` e `gpt-6-luna`).
+  Cambiare fornitore non richiede modifiche all'app né al database.
+- **Validazione** (`supabase/functions/_shared/ai/draft.ts`): categoria, data, ricorrenza, importo, promemoria, persona e bene vengono controllati; i dati non validi vengono scartati con un avviso. Persone e beni possono essere solo quelli dell'utente.
+- **Quote e tetto di spesa** (tabelle `ai_settings` e `ai_requests`, migrazione `20261214144222`): per utente 5 richieste al minuto e 30 al giorno, 300 al giorno in totale, budget mensile 3 $, testo massimo 600 caratteri. Si cambiano modificando la riga di `ai_settings` dal pannello Supabase; `per_user_per_day = 0` disattiva la funzione. Il registro conserva token, costo stimato ed esito, mai il testo scritto dall'utente.
+- **Doppioni**: prima di salvare l'app segnala scadenze esistenti con titolo simile o stessa categoria e collegamento a pochi giorni di distanza (`src/lib/aiDraft.ts`).
+- **Test**: `tests/ai-draft.test.mjs` (validazione, adattatori Anthropic e OpenAI con risposte simulate, funzione completa), `tests/ai-quota.sql`, `tests/ai-duplicates.test.cjs`.
+
 ## Promemoria
 
 Nel modulo della scadenza gli anticipi si scelgono con pulsanti: 90, 60, 30, 14, 7, 3, 1 giorni e il giorno stesso, più un valore personalizzato da 0 a 365 giorni. Al massimo 10 anticipi; nessuna selezione significa nessun promemoria. Le stesse regole sono controllate dal database (vincolo `deadlines_reminder_days_check`, migrazione `20261214135942`). Logica in `src/lib/reminderDays.ts`, test: `tests/reminder-days.test.cjs`.
