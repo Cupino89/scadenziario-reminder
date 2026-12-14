@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { BellRing } from "lucide-react";
 import { disablePush, enablePush, getPushState, sendTestPush, type PushState } from "@/lib/push";
+import { supabase } from "@/lib/supabase";
+
+const DEFAULT_HOUR = 10;
+const HOURS = Array.from({ length: 17 }, (_, i) => i + 6); // dalle 6 alle 22
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Operazione non riuscita. Riprova.";
@@ -13,10 +17,34 @@ export default function PushSettings() {
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState("");
   const [error, setError] = useState("");
+  const [hour, setHour] = useState(DEFAULT_HOUR);
 
   useEffect(() => {
     getPushState().then(setState).catch(() => setState("off"));
+    supabase
+      .from("notification_preferences")
+      .select("push_hour")
+      .maybeSingle()
+      .then(({ data }) => setHour(data?.push_hour ?? DEFAULT_HOUR));
   }, []);
+
+  async function saveHour(value: number) {
+    const previous = hour;
+    setHour(value);
+    setInfo("");
+    setError("");
+    const { data: auth } = await supabase.auth.getUser();
+    if (!auth.user) return setError("Sessione scaduta: accedi di nuovo.");
+    const { error } = await supabase
+      .from("notification_preferences")
+      .upsert({ user_id: auth.user.id, push_hour: value }, { onConflict: "user_id" });
+    if (error) {
+      setHour(previous);
+      setError("Orario non salvato. Riprova.");
+    } else {
+      setInfo(`D’ora in poi i promemoria arrivano verso le ${value}:05.`);
+    }
+  }
 
   async function run(action: () => Promise<string | void>) {
     setBusy(true);
@@ -78,8 +106,8 @@ export default function PushSettings() {
       {state === "off" && (
         <>
           <p className="mt-2 text-sm text-slate-500">
-            Ricevi i promemoria delle scadenze anche a telefono bloccato, ogni mattina. Vanno attivate su ogni
-            dispositivo che vuoi usare.
+            Ricevi i promemoria delle scadenze anche a telefono bloccato, ogni giorno all’orario che scegli. Vanno
+            attivate su ogni dispositivo che vuoi usare.
           </p>
           <button className="button-primary mt-3" disabled={busy} onClick={() => void enable()}>
             Attiva su questo dispositivo
@@ -90,8 +118,24 @@ export default function PushSettings() {
       {state === "on" && (
         <>
           <p className="mt-2 text-sm text-slate-500">
-            Attive su questo dispositivo: i promemoria arrivano ogni mattina.
+            Attive su questo dispositivo. I promemoria arrivano ogni giorno all’orario scelto (ora italiana), su tutti
+            i dispositivi attivati.
           </p>
+          <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-medium">
+            Orario dei promemoria
+            <select
+              className="input w-auto"
+              value={hour}
+              disabled={busy}
+              onChange={(e) => void saveHour(Number(e.target.value))}
+            >
+              {HOURS.map((h) => (
+                <option key={h} value={h}>
+                  {String(h).padStart(2, "0")}:05
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="mt-3 flex flex-wrap gap-2">
             <button className="button-primary" disabled={busy} onClick={() => void test()}>
               Invia notifica di prova
