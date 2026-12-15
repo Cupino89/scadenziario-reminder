@@ -4,11 +4,17 @@ import DocumentPicker from "@/components/DocumentPicker";
 import FilePickButtons from "@/components/FilePickButtons";
 import { useEffect, useState } from "react";
 import Image from "next/image";
-import { Paperclip, Download, Eye, FileText, Image as ImageIcon, Pencil, Trash2, X } from "lucide-react";
-import { fileKind, formatSize } from "@/lib/fileFormat";
+import { Paperclip, Download, Eye, Pencil, Trash2, X } from "lucide-react";
+import FileBadge from "@/components/FileBadge";
+import { formatSize } from "@/lib/fileFormat";
 import { supabase } from "@/lib/supabase";
 import type { Attachment } from "@/lib/types";
 import { DOCUMENT_TYPES, addDocument, documentError, documentUrl, uploadDocument, validateDocument } from "@/lib/attachments";
+
+/** "Fattura" → "fattura", ma le sigle restano maiuscole ("F24"). */
+function kindLabel(label: string) {
+  return /^[A-Z0-9]+$/.test(label) ? label : label.toLowerCase();
+}
 
 export default function AttachmentPanel({ deadlineId, occurrenceId, paymentId = null, title = "Documenti", disabled = false }: {
   deadlineId: string; occurrenceId: string; paymentId?: string | null; title?: string; disabled?: boolean;
@@ -117,12 +123,10 @@ export default function AttachmentPanel({ deadlineId, occurrenceId, paymentId = 
     {loading && <p className="mt-2 text-sm">Caricamento documenti…</p>}
     {!loading && !items.length && <p className="mt-2 text-sm text-slate-500">Nessun documento allegato.</p>}
     <ul className="mt-3 space-y-2">{items.map(item => {
-      const isPdf = fileKind(item.mime_type, item.display_name) === "pdf";
       const iconButton = "rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40";
       return <li key={item.id} className="flex items-center gap-3 rounded-xl bg-white p-3 shadow-sm">
-        <button type="button" disabled={locked} onClick={() => open(item)} aria-label={`Apri ${item.display_name}`}
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg ${isPdf ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-700"}`}>
-          {isPdf ? <FileText size={22} aria-hidden /> : <ImageIcon size={22} aria-hidden />}
+        <button type="button" disabled={locked} onClick={() => open(item)} aria-label={`Apri ${item.display_name}`} className="shrink-0 rounded-lg">
+          <FileBadge mime={item.mime_type} name={item.display_name} />
         </button>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium" title={item.display_name}>{item.display_name}</p>
@@ -158,9 +162,8 @@ export default function AttachmentPanel({ deadlineId, occurrenceId, paymentId = 
         </div>
       </fieldset>
       <FilePickButtons multiple disabled={locked} busy={busy && !!progress} busyLabel={progress}
-        label={`Aggiungi ${(DOCUMENT_TYPES[kind as keyof typeof DOCUMENT_TYPES] ?? "documento").toLowerCase()}`}
-        onFiles={(selected) => void upload(selected)}
-        onRejected={(n) => setMessage(n === 1 ? "Un file non è stato aggiunto: sono ammessi solo PDF, JPG e PNG." : `${n} file non aggiunti: sono ammessi solo PDF, JPG e PNG.`)} />
+        label={`Aggiungi ${kindLabel(DOCUMENT_TYPES[kind as keyof typeof DOCUMENT_TYPES] ?? "documento")}`}
+        onFiles={(selected) => void upload(selected)} />
       <p className="text-xs text-slate-500">Il caricamento parte subito. Nome e descrizione si cambiano poi con la matita.</p>
     </div>
     {message && <p role="status" className="mt-3 text-sm text-slate-700">{message}</p>}

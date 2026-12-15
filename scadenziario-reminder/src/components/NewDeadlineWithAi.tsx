@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Camera, FileUp, Sparkles, X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
+import FilePickButtons from "@/components/FilePickButtons";
 import DeadlineForm, { type DeadlinePrefill } from "@/components/DeadlineForm";
 import { supabase } from "@/lib/supabase";
 import { giveDocumentConsent, hasDocumentConsent, requestAiDraft, requestAiDraftFromDocument, type AiDraftResponse } from "@/lib/aiClient";
@@ -31,8 +32,6 @@ export default function NewDeadlineWithAi() {
   const [needConsent, setNeedConsent] = useState<File | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   // /deadlines/new?ai=1 (pulsante della dashboard) apre subito il pannello.
   useEffect(() => {
@@ -150,19 +149,9 @@ export default function NewDeadlineWithAi() {
 
         {open && (
           <div className="mt-3">
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="button-secondary min-h-11" disabled={working} onClick={() => cameraRef.current?.click()}>
-                <Camera size={18} aria-hidden /> Fotografa il documento
-              </button>
-              <button type="button" className="button-secondary min-h-11" disabled={working} onClick={() => fileRef.current?.click()}>
-                <FileUp size={18} aria-hidden /> Carica foto o PDF
-              </button>
-              <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden"
-                onChange={(e) => { void onFileChosen(e.target.files?.[0]); e.target.value = ""; }} />
-              <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="hidden"
-                onChange={(e) => { void onFileChosen(e.target.files?.[0]); e.target.value = ""; }} />
-            </div>
-            <p className="mt-2 text-xs text-slate-500">Bollette, avvisi pagoPA, F24, TARI, multe. PDF fino a 3 MB e 5 pagine.</p>
+            <FilePickButtons allowWord={false} disabled={working} label="Fotografa o scegli il documento"
+              onFiles={(files) => void onFileChosen(files[0])} />
+            <p className="mt-1 text-xs text-slate-500">Bollette, avvisi pagoPA, F24, TARI, multe. PDF fino a 3 MB e 5 pagine.</p>
 
             {needConsent && (
               <div className="mt-3 rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm" role="dialog" aria-labelledby="consent-title">

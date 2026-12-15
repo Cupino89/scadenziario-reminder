@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase";
 import type { Attachment } from "@/lib/types";
+import { ARCHIVE_MIMES, mimeOf } from "@/lib/fileFormat";
 
 export const DOCUMENT_TYPES = {
   receipt: "Ricevuta", invoice: "Fattura", f24: "F24", discharge: "Quietanza",
@@ -9,8 +10,8 @@ export const DOCUMENT_TYPES = {
 export const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 export function validateDocument(file: File) {
   if (!file.size || file.size > MAX_DOCUMENT_SIZE) throw new Error("Ogni file deve essere non vuoto e di massimo 10 MB.");
-  const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : /\.png$/i.test(file.name) ? "image/png" : /\.jpe?g$/i.test(file.name) ? "image/jpeg" : "");
-  if (!["application/pdf", "image/jpeg", "image/png"].includes(mime)) throw new Error("Sono ammessi PDF, JPG e PNG.");
+  const mime = mimeOf(file);
+  if (!(ARCHIVE_MIMES as readonly string[]).includes(mime)) throw new Error("Sono ammessi PDF, Word, JPG e PNG.");
   return mime;
 }
 export async function uploadDocument(file: File, deadlineId: string) {
