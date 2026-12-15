@@ -1,6 +1,9 @@
 "use client";
 
-import { useRef } from "react";
+import { useState } from "react";
+import { FileText, Image as ImageIcon, X } from "lucide-react";
+import FilePickButtons from "@/components/FilePickButtons";
+import { fileKind, formatSize } from "@/lib/fileFormat";
 
 type Props = {
   files: File[];
@@ -9,32 +12,37 @@ type Props = {
   disabled?: boolean;
 };
 
+/** Selezione di file da caricare dopo (es. ricevute del pagamento, sostituzione di un documento). */
 export default function DocumentPicker({ files, onChange, multiple = false, disabled = false }: Props) {
-  const pdfInput = useRef<HTMLInputElement>(null);
-  const photoInput = useRef<HTMLInputElement>(null);
-
-  function select(input: HTMLInputElement) {
-    const selected = Array.from(input.files ?? []);
-    if (selected.length) onChange(multiple ? [...files, ...selected] : selected.slice(0, 1));
-    input.value = "";
-  }
-
+  const [notice, setNotice] = useState("");
   return (
     <div className="space-y-2">
-      <p className="text-sm">PDF, JPG o PNG · massimo 10 MB ciascuno</p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="button-secondary" disabled={disabled} onClick={() => pdfInput.current?.click()}>Scegli PDF</button>
-        <button type="button" className="button-secondary" disabled={disabled} onClick={() => photoInput.current?.click()}>Scegli foto</button>
-      </div>
-      <input ref={pdfInput} type="file" accept="application/pdf" multiple={multiple} disabled={disabled} className="hidden" aria-label="Seleziona documenti PDF" onChange={e => select(e.currentTarget)} />
-      <input ref={photoInput} type="file" accept="image/jpeg,image/png" multiple={multiple} disabled={disabled} className="hidden" aria-label="Seleziona foto JPG o PNG" onChange={e => select(e.currentTarget)} />
-      <p className="text-xs text-slate-500">Per i PDF usa il selettore documenti. Le origini disponibili dipendono dal telefono e dalle app installate.</p>
-      {files.length > 0 && <ul className="space-y-1 text-sm">
-        {files.map((file, index) => <li key={index} className="flex items-center justify-between gap-2">
-          <span className="min-w-0 break-words">{file.name}</span>
-          <button type="button" className="button-secondary shrink-0" disabled={disabled} aria-label={`Rimuovi ${file.name} dalla selezione`} onClick={() => onChange(files.filter((_, i) => i !== index))}>Rimuovi</button>
-        </li>)}
-      </ul>}
+      <FilePickButtons
+        multiple={multiple}
+        disabled={disabled}
+        label={multiple ? "Aggiungi documenti" : "Scegli il file"}
+        onFiles={(selected) => { setNotice(""); onChange(multiple ? [...files, ...selected] : selected); }}
+        onRejected={(n) => setNotice(n === 1 ? "Un file non è stato aggiunto: sono ammessi solo PDF, JPG e PNG." : `${n} file non aggiunti: sono ammessi solo PDF, JPG e PNG.`)}
+      />
+      {notice && <p className="text-sm text-amber-800">{notice}</p>}
+      {files.length > 0 && (
+        <ul className="space-y-1">
+          {files.map((file, index) => {
+            const kind = fileKind(file.type, file.name);
+            return (
+              <li key={index} className="flex items-center gap-3 rounded-lg bg-white px-3 py-2 text-sm">
+                {kind === "pdf" ? <FileText size={18} aria-hidden className="shrink-0 text-red-700" /> : <ImageIcon size={18} aria-hidden className="shrink-0 text-blue-700" />}
+                <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                <span className="shrink-0 text-xs text-slate-500">{formatSize(file.size)}</span>
+                <button type="button" className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900" disabled={disabled}
+                  aria-label={`Togli ${file.name} dalla selezione`} onClick={() => onChange(files.filter((_, i) => i !== index))}>
+                  <X size={16} aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
