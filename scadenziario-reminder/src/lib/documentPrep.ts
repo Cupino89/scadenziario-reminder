@@ -117,3 +117,24 @@ export async function prepareDocument(file: File): Promise<PreparedDocument> {
     name: file.name || archive.name,
   };
 }
+
+/**
+ * Foto in un formato che l'archivio non accetta (HEIC, WEBP…) convertita in JPG nel telefono, a 2.400 pixel.
+ * Se il browser non sa aprirla (succede con HEIC su alcuni telefoni) l'errore lo spiega.
+ */
+export async function convertToJpeg(file: File): Promise<File> {
+  let source: ImageBitmap | HTMLImageElement;
+  try {
+    source = await loadBitmap(file);
+  } catch {
+    throw new Error(`"${file.name}" non si riesce ad aprire (formato HEIC?): usa il pulsante Fotocamera o salva la foto in JPG.`);
+  }
+  const w = "naturalWidth" in source ? source.naturalWidth : source.width;
+  const h = "naturalHeight" in source ? source.naturalHeight : source.height;
+  try {
+    const blob = await drawJpeg(source, w, h, ARCHIVE_MAX_SIDE, ARCHIVE_JPEG_QUALITY);
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, "") || "foto"}.jpg`, { type: "image/jpeg" });
+  } finally {
+    if ("close" in source) source.close();
+  }
+}

@@ -81,7 +81,7 @@ Nella pagina **Nuova scadenza** (o con **✨ Crea con AI** nella dashboard) si d
 - **Validazione** (`supabase/functions/_shared/ai/draft.ts`): categoria, data, ricorrenza, importo, promemoria, persona e bene vengono controllati; i dati non validi vengono scartati con un avviso. Persone e beni possono essere solo quelli dell'utente.
 - **Quote e tetto di spesa** (tabelle `ai_settings` e `ai_requests`, migrazione `20261214144222`): per utente 5 richieste al minuto e 30 al giorno, 300 al giorno in totale, budget mensile 3 $, testo massimo 600 caratteri. Si cambiano modificando la riga di `ai_settings` dal pannello Supabase; `per_user_per_day = 0` disattiva la funzione. Il registro conserva token, costo stimato ed esito, mai il testo scritto dall'utente.
 - **Doppioni**: prima di salvare l'app segnala scadenze esistenti con titolo simile, stessa categoria e collegamento, oppure stesso importo, a pochi giorni di distanza (`src/lib/aiDraft.ts`).
-- **Da foto o PDF** (Fase B1, migrazione `20261214152208`): "Fotografa il documento" apre la fotocamera, "Carica foto o PDF" i file. La foto viene ridotta a 1600 pixel e compressa in JPG sul telefono (`src/lib/documentPrep.ts`); i PDF fino a 3 MB e 5 pagine. La funzione controlla il tipo reale dai primi byte del file (`supabase/functions/_shared/ai/document.ts`), usa uno schema esteso con tipo di documento, ente e codice di pagamento (mai IBAN) e le stesse validazioni del testo. La prima volta serve il consenso (tabella `ai_consents`), perché il documento viene inviato al fornitore AI. Quota separata: `per_user_documents_per_day` (10). Il documento non viene conservato finché non si preme Salva: allora diventa un allegato della scadenza (originale se PDF/JPG/PNG fino a 10 MB, altrimenti la copia compressa). Più rate nello stesso documento: per ora viene proposta la prima non scaduta e le altre finiscono nelle note (i piani rate sono la Fase B2).
+- **Da foto o PDF** (Fase B1, migrazione `20261214152208`): tre pulsanti: Fotocamera, Galleria e Documento (solo PDF: l'AI non legge Word). La foto viene ridotta a 1600 pixel e compressa in JPG sul telefono (`src/lib/documentPrep.ts`); i PDF fino a 3 MB e 5 pagine. La funzione controlla il tipo reale dai primi byte del file (`supabase/functions/_shared/ai/document.ts`), usa uno schema esteso con tipo di documento, ente e codice di pagamento (mai IBAN) e le stesse validazioni del testo. La prima volta serve il consenso (tabella `ai_consents`), perché il documento viene inviato al fornitore AI. Quota separata: `per_user_documents_per_day` (10). Il documento non viene conservato finché non si preme Salva: allora diventa un allegato della scadenza (originale se PDF/JPG/PNG fino a 10 MB, altrimenti la copia compressa). Più rate nello stesso documento: per ora viene proposta la prima non scaduta e le altre finiscono nelle note (i piani rate sono la Fase B2).
 - **Test**: `tests/ai-draft.test.mjs` (validazione, adattatori Anthropic e OpenAI con risposte simulate, funzione completa), `tests/ai-document.test.mjs` (foto e PDF), `tests/ai-quota.sql`, `tests/ai-documents.sql`, `tests/ai-duplicates.test.cjs`, `tests/document-prep.test.cjs`.
 
 ## Promemoria
@@ -95,6 +95,16 @@ Quando si registra il pagamento di una scadenza ricorrente, la funzione `registe
 La data successiva usa il **giorno di riferimento** della scadenza (`deadlines.anchor_day`): una scadenza del 31 va al 28 (o 29) febbraio e torna al 31 marzo, il 30 aprile, il 31 maggio; il 29 febbraio torna nei soli anni bisestili. Il giorno di riferimento è il giorno della data iniziale e si aggiorna quando si modifica la data a mano, tranne quando la data è l'ultimo giorno di un mese più corto (es. 28/2 per una scadenza del 31). Test: `tests/recurrence.sql` (transazione annullata, utente sintetico).
 
 ## PWA e service worker
+
+### Caricamento degli allegati
+
+Ovunque si allegano file (documenti del pagamento, modulo "Registra pagamento", creazione con AI) ci sono tre pulsanti distinti, così Android non mostra il menu "Fotocamera / File" (`src/components/FilePickButtons.tsx`):
+
+- **Fotocamera**: scatta subito (`capture="environment"`); sul computer è nascosto.
+- **Galleria**: solo immagini (`accept="image/*"`). Le foto HEIC/WEBP vengono convertite in JPG a 2.400 pixel nel telefono; se il browser non sa aprirle compare un avviso.
+- **Documento**: PDF e Word (.doc, .docx); nella creazione con AI solo PDF. È l'unico pulsante che apre l'archivio dei file.
+
+Nei documenti del pagamento si sceglie prima il tipo con i pulsanti a pastiglia, poi il caricamento parte subito. Formati ammessi nell'archivio: PDF, JPG, PNG e Word fino a 10 MB (bucket `receipts`, migrazione `20261215120000`). Le funzioni sui formati sono in `src/lib/fileFormat.ts` (test: `tests/file-format.test.cjs`).
 
 L'app è installabile su Android come PWA: manifest con icone PNG (192, 512 e maskable) e service worker in `public/sw.js`.
 
