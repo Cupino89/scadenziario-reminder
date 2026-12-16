@@ -8,6 +8,8 @@ import {
   DEFAULT_REMINDER_DAYS, MAX_REMINDERS, REMINDER_PRESETS, normalizeReminderDays, parseCustomReminderDay,
   reminderDayLabel, reminderSummary, toggleReminderDay,
 } from "@/lib/reminderDays";
+import { buildInstallmentRows, type Plan } from "@/lib/installments";
+import { formatCurrency, formatDateIT } from "@/lib/date";
 
 const categories = ["Tasse", "Auto", "Casa", "Assicurazioni", "Documenti", "Utenze", "Altro"];
 
@@ -18,12 +20,16 @@ export type DeadlinePrefill = Partial<{
   notes: string | null; reminder_days: number[]; owner_id: string | null; asset_id: string | null;
 }>;
 
-export default function DeadlineForm({ initial, prefill, afterCreate }: {
+export default function DeadlineForm({ initial, prefill, afterCreate, installments }: {
   initial?: Deadline;
   prefill?: DeadlinePrefill;
   /** Solo per una scadenza nuova: lavoro da fare dopo il salvataggio (es. allegare il documento letto dall'AI). */
   afterCreate?: (deadlineId: string) => Promise<void>;
+  /** Piano a rate: si crea una scadenza una tantum per ogni rata scelta, con i campi comuni del modulo. */
+  installments?: { plan: Plan; selected: number[] };
 }) {
+  const rates = !initial && installments ? installments : undefined;
+  const chosen = rates ? rates.plan.installments.filter((x) => rates.selected.includes(x.number)) : [];
   const p = initial ? undefined : prefill;
   const router = useRouter();
   const [form, setForm] = useState({
@@ -86,6 +92,11 @@ export default function DeadlineForm({ initial, prefill, afterCreate }: {
       return;
     }
 
+    if (rates) {
+      await saveInstallments(auth.user.id);
+      return;
+    }
+
     if (form.recurrence === "custom" && (!Number(form.recurrence_interval) || Number(form.recurrence_interval) <= 0)) {
       setMessage("Inserisci un intervallo personalizzato valido.");
       setSaving(false);
@@ -135,6 +146,44 @@ export default function DeadlineForm({ initial, prefill, afterCreate }: {
     router.refresh();
   }
 
+  /** Tutte le rate scelte con un solo inserimento: o si salvano tutte o nessuna. */
+  async function saveInstallments(userId: string) {
+    if (!rates || !chosen.length) {
+      setMessage("Scegli almeno una rata da creare.");
+      setSaving(false);
+      return;
+    }
+    const rows = buildInstallmentRows({
+      user_id: userId,
+      title: form.title.trim(),
+      category: form.category,
+      notes: form.notes.trim() || null,
+      reminder_days: normalizeReminderDays(reminderDays),
+      is_active: form.is_active,
+      owner_id: form.owner_id || null,
+      asset_id: form.asset_id || null,
+    }, rates.plan, rates.selected);
+    const result = await supabase.from("deadlines").insert(rows).select("id");
+    if (result.error) {
+      setSaving(false);
+      setMessage(`Errore: nessuna rata salvata. ${result.error.message}`);
+      return;
+    }
+    const ids = (result.data ?? []).map((r) => (r as { id: string }).id);
+    if (afterCreate) {
+      let failed = 0;
+      for (const id of ids) {
+        try { await afterCreate(id); } catch { failed++; }
+      }
+      if (failed) {
+        window.alert(`Rate salvate, ma il documento non è stato allegato a ${failed === 1 ? "una rata" : `${failed} rate`}. Puoi aggiungerlo dalla pagina della scadenza.`);
+      }
+    }
+    setSaving(false);
+    router.push("/dashboard");
+    router.refresh();
+  }
+
   return (
     <form onSubmit={submit} className="card mt-6 space-y-5 p-5">
       <div className="grid gap-4 md:grid-cols-2">
@@ -163,48 +212,64 @@ export default function DeadlineForm({ initial, prefill, afterCreate }: {
           {entities.length === 0 && <span className="mt-1 block text-xs text-slate-500">Puoi aggiungere persone e beni dalla sezione Persone e beni.</span>}
         </Field>
 
-        <Field label="Data scadenza">
-          <input className="input" type="date" value={form.due_date} onChange={(e) => update("due_date", e.target.value)} required />
-        </Field>
-
-        <Field label="Ricorrenza">
-          <select className="input" value={form.recurrence} onChange={(e) => update("recurrence", e.target.value)}>
-            <option value="none">Una tantum</option>
-            <option value="monthly">Mensile</option>
-            <option value="quarterly">Trimestrale</option>
-            <option value="semiannual">Semestrale</option>
-            <option value="yearly">Annuale</option>
-            <option value="custom">Personalizzata</option>
-          </select>
-        </Field>
-
-        {form.recurrence === "custom" && (
+        {rates ? (
+          <div className="rounded-xl bg-slate-50 p-3 text-sm md:col-span-2">
+            <p className="font-medium">Date e importi: dalle rate scelte sopra</p>
+            {chosen.length ? (
+              <ul className="mt-1 text-slate-600">
+                {chosen.map((x) => (
+                  <li key={x.number}>Rata {x.number} di {rates.plan.installments.length}: {formatDateIT(x.due_date)} · {formatCurrency(x.amount)}</li>
+                ))}
+              </ul>
+            ) : <p className="mt-1 text-amber-800">Nessuna rata scelta.</p>}
+            <p className="mt-1 text-xs text-slate-500">Ogni rata diventa una scadenza a sé, con il titolo &quot;… – rata n di {rates.plan.installments.length}&quot;. Gli altri campi valgono per tutte.</p>
+          </div>
+        ) : (
           <>
-            <Field label="Ogni">
-              <input
-                className="input"
-                type="number"
-                min="1"
-                value={form.recurrence_interval}
-                onChange={(e) => update("recurrence_interval", e.target.value)}
-                required
-              />
-            </Field>
+          <Field label="Data scadenza">
+            <input className="input" type="date" value={form.due_date} onChange={(e) => update("due_date", e.target.value)} required />
+          </Field>
 
-            <Field label="Unità">
-              <select className="input" value={form.recurrence_unit} onChange={(e) => update("recurrence_unit", e.target.value)}>
-                <option value="days">Giorni</option>
-                <option value="weeks">Settimane</option>
-                <option value="months">Mesi</option>
-                <option value="years">Anni</option>
-              </select>
-            </Field>
+          <Field label="Ricorrenza">
+            <select className="input" value={form.recurrence} onChange={(e) => update("recurrence", e.target.value)}>
+              <option value="none">Una tantum</option>
+              <option value="monthly">Mensile</option>
+              <option value="quarterly">Trimestrale</option>
+              <option value="semiannual">Semestrale</option>
+              <option value="yearly">Annuale</option>
+              <option value="custom">Personalizzata</option>
+            </select>
+          </Field>
+
+          {form.recurrence === "custom" && (
+            <>
+              <Field label="Ogni">
+                <input
+                  className="input"
+                  type="number"
+                  min="1"
+                  value={form.recurrence_interval}
+                  onChange={(e) => update("recurrence_interval", e.target.value)}
+                  required
+                />
+              </Field>
+
+              <Field label="Unità">
+                <select className="input" value={form.recurrence_unit} onChange={(e) => update("recurrence_unit", e.target.value)}>
+                  <option value="days">Giorni</option>
+                  <option value="weeks">Settimane</option>
+                  <option value="months">Mesi</option>
+                  <option value="years">Anni</option>
+                </select>
+              </Field>
+            </>
+          )}
+
+          <Field label="Importo previsto">
+            <input className="input" inputMode="decimal" value={form.amount_expected} onChange={(e) => update("amount_expected", e.target.value)} placeholder="Es. 250,00" />
+          </Field>
           </>
         )}
-
-        <Field label="Importo previsto">
-          <input className="input" inputMode="decimal" value={form.amount_expected} onChange={(e) => update("amount_expected", e.target.value)} placeholder="Es. 250,00" />
-        </Field>
 
       </div>
 
@@ -266,7 +331,9 @@ export default function DeadlineForm({ initial, prefill, afterCreate }: {
       {message && <p className="text-sm text-red-600">{message}</p>}
 
       <div className="flex gap-3">
-        <button className="button-primary" disabled={saving}>{saving ? "Salvataggio…" : "Salva"}</button>
+        <button className="button-primary" disabled={saving || (!!rates && !chosen.length)}>
+          {saving ? "Salvataggio…" : rates ? (chosen.length === 1 ? "Crea 1 scadenza" : `Crea ${chosen.length} scadenze`) : "Salva"}
+        </button>
         <button type="button" className="button-secondary" onClick={() => router.back()}>Annulla</button>
       </div>
     </form>

@@ -2,11 +2,14 @@
 import { supabase } from "@/lib/supabase";
 import type { AiDraft, DocumentMeta } from "@/lib/aiDraft";
 import type { PreparedDocument } from "@/lib/documentPrep";
+import type { Plan } from "@/lib/installments";
 
 export type AiDraftResponse = {
   draft: AiDraft;
   warnings: string[];
   document: DocumentMeta | null;
+  /** Piano a rate letto dal documento o dal testo (almeno 2 rate), altrimenti null. */
+  plan?: Plan | null;
   provider: string;
   model: string;
 };

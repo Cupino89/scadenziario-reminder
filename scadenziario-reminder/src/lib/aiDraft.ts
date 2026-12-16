@@ -92,3 +92,21 @@ export function findPossibleDuplicates(draft: AiDraft, existing: readonly Existi
     .slice(0, 3)
     .map(({ score: _score, ...rest }) => rest);
 }
+
+/** Doppioni per un piano a rate: il controllo si fa su ogni rata (data e importo propri), senza ripetere la stessa scadenza. */
+export function findPlanDuplicates(
+  draft: AiDraft,
+  installments: readonly { due_date: string; amount: number | null }[],
+  existing: readonly ExistingDeadline[],
+): PossibleDuplicate[] {
+  const seen = new Set<string>();
+  const out: PossibleDuplicate[] = [];
+  for (const x of installments) {
+    for (const d of findPossibleDuplicates({ ...draft, due_date: x.due_date, amount_expected: x.amount }, existing)) {
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      out.push(d);
+    }
+  }
+  return out.slice(0, 5);
+}
