@@ -117,7 +117,7 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
         user: buildUserMessage(text, mode),
         toolName: TOOL_NAME,
         schema: schemaFor(mode) as unknown as Record<string, unknown>,
-        maxOutputTokens: mode === "document" ? 900 : 700,
+        maxOutputTokens: mode === "document" ? 1300 : 1000, // margine per elencare fino a 12 rate
         attachment: doc ? { kind: doc.kind, mediaType: doc.mediaType, base64: doc.base64 } : undefined,
       });
       const checked = validateDraft(result.data, { today, entities });
@@ -126,7 +126,7 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
         return json({ error: checked.error }, 422);
       }
       await finish("ok", result.inputTokens, result.outputTokens, null);
-      return json({ draft: checked.draft, warnings: checked.warnings, document: checked.document, provider: provider.name, model: provider.model });
+      return json({ draft: checked.draft, warnings: checked.warnings, document: checked.document, plan: checked.plan, provider: provider.name, model: provider.model });
     } catch (e) {
       const usage = (e as { usage?: { inputTokens: number; outputTokens: number } }).usage;
       const message = e instanceof ProviderError ? e.message : `interno: ${(e as Error).message}`;

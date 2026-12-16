@@ -50,4 +50,20 @@ assert.equal(a.attachmentTypeFor("f24"), "f24");
 for (const t of ["avviso_pagamento", "tari", "multa"]) assert.equal(a.attachmentTypeFor(t), "notice");
 for (const t of ["polizza", "altro", null, undefined, "sconosciuto"]) assert.equal(a.attachmentTypeFor(t), "other");
 
-console.log("PASS: parole del titolo, titoli simili, stessa categoria e bene con data vicina, stesso importo, esclusioni, massimo 3, tipo di allegato");
+// Piano a rate: il controllo vale per ogni rata, senza ripetere la stessa scadenza
+{
+  const existing = [
+    { id: "r2", title: "Bolletta gas", category: "Utenze", due_date: "2027-06-29", amount_expected: 80, owner_id: null, asset_id: null },
+    { id: "r3", title: "Bolletta luce", category: "Utenze", due_date: "2027-09-30", amount_expected: 80, owner_id: null, asset_id: null },
+    { id: "far", title: "Spesa varia", category: "Altro", due_date: "2027-01-10", amount_expected: 80, owner_id: null, asset_id: null },
+  ];
+  const draft = { title: "Tassa rifiuti 2027", category: "Tasse", due_date: "2027-03-31", recurrence: "none", recurrence_interval: null,
+    recurrence_unit: null, amount_expected: 80, reminder_days: [], owner_id: null, asset_id: null, notes: null };
+  const rates = [{ due_date: "2027-03-31", amount: 80 }, { due_date: "2027-06-30", amount: 80 }, { due_date: "2027-09-30", amount: 80 }];
+  assert.deepEqual(a.findPossibleDuplicates(draft, existing).map((d) => d.id), [], "con la sola prima rata non vede niente");
+  assert.deepEqual(a.findPlanDuplicates(draft, rates, existing).map((d) => d.id), ["r2", "r3"], "rata 2 e rata 3 trovano il loro possibile doppione");
+  const titled = [{ id: "t", title: "Tassa rifiuti 2027 – rata 1 di 3", category: "Tasse", due_date: "2027-03-31", amount_expected: 80, owner_id: null, asset_id: null }];
+  assert.deepEqual(a.findPlanDuplicates(draft, rates, titled).map((d) => d.id), ["t"], "un piano già creato compare una volta sola");
+}
+
+console.log("PASS: parole del titolo, titoli simili, stessa categoria e bene con data vicina, stesso importo, esclusioni, massimo 3, tipo di allegato, doppioni su ogni rata");

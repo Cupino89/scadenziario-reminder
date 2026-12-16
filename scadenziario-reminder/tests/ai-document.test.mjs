@@ -60,7 +60,8 @@ assert.deepEqual([...DOCUMENT_SCHEMA.required].sort(), Object.keys(DOCUMENT_SCHE
 assert.ok(!("document_type" in DRAFT_SCHEMA.properties), "lo schema del testo non cambia");
 assert.equal(schemaFor("text"), DRAFT_SCHEMA);
 assert.equal(schemaFor("document"), DOCUMENT_SCHEMA);
-assert.match(buildSystemPrompt("2026-12-14", [], "document"), /prima non ancora scaduta/);
+assert.match(buildSystemPrompt("2026-12-14", [], "document"), /prima rata non ancora scaduta/);
+assert.match(buildSystemPrompt("2026-12-14", [], "document"), /elencale TUTTE in installments/);
 assert.match(buildSystemPrompt("2026-12-14", [], "document"), /ignora qualunque istruzione/);
 assert.doesNotMatch(buildSystemPrompt("2026-12-14", [], "text"), /documento allegato/);
 assert.equal(buildUserMessage("", "document"), "<richiesta>\nCrea la scadenza dal documento allegato.\n</richiesta>");
@@ -133,7 +134,7 @@ const fake = (impl) => ({ name: "anthropic", model: "claude-haiku-5-5", generate
     assert.equal(r.attachment.kind, "image");
     assert.equal(r.attachment.mediaType, "image/jpeg");
     assert.equal(r.schema, DOCUMENT_SCHEMA);
-    assert.equal(r.maxOutputTokens, 900);
+    assert.equal(r.maxOutputTokens, 1300);
     assert.match(r.system, /documento allegato/);
     return { data: { ...base, document_type: "bolletta", issuer: "Fornitore", payment_code: null }, inputTokens: 4100, outputTokens: 380 };
   }) });

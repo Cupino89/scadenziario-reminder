@@ -7,10 +7,12 @@ import FilePickButtons from "@/components/FilePickButtons";
 import DeadlineForm, { type DeadlinePrefill } from "@/components/DeadlineForm";
 import { supabase } from "@/lib/supabase";
 import { giveDocumentConsent, hasDocumentConsent, requestAiDraft, requestAiDraftFromDocument, type AiDraftResponse } from "@/lib/aiClient";
-import { attachmentTypeFor, findPossibleDuplicates, type DocumentMeta, type ExistingDeadline, type PossibleDuplicate } from "@/lib/aiDraft";
+import { attachmentTypeFor, findPlanDuplicates, findPossibleDuplicates, type AiDraft, type DocumentMeta, type ExistingDeadline, type PossibleDuplicate } from "@/lib/aiDraft";
+import { defaultSelection, selectedTotal, type Plan } from "@/lib/installments";
+import { romeToday } from "@/lib/dashboard";
 import { prepareDocument, type PreparedDocument } from "@/lib/documentPrep";
 import { addDocument } from "@/lib/attachments";
-import { formatDateIT } from "@/lib/date";
+import { formatCurrency, formatDateIT } from "@/lib/date";
 
 const MAX_CHARS = 600;
 const DOC_LABELS: Record<string, string> = {
@@ -30,6 +32,11 @@ export default function NewDeadlineWithAi() {
   const [doc, setDoc] = useState<PreparedDocument | null>(null);
   const [docMeta, setDocMeta] = useState<DocumentMeta | null>(null);
   const [needConsent, setNeedConsent] = useState<File | null>(null);
+  // Piano a rate: si sceglie se pagare a rate (quali) o in unica soluzione.
+  const [draft, setDraft] = useState<AiDraft | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [payMode, setPayMode] = useState<"rate" | "single">("rate");
+  const [selected, setSelected] = useState<number[]>([]);
   const [consentChecked, setConsentChecked] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
@@ -46,10 +53,34 @@ export default function NewDeadlineWithAi() {
       .from("deadlines")
       .select("id, title, category, due_date, owner_id, asset_id, amount_expected")
       .is("deleted_at", null);
-    setDuplicates(findPossibleDuplicates(res.draft, (data ?? []) as ExistingDeadline[]));
+    const existing = (data ?? []) as ExistingDeadline[];
+    const newPlan = res.plan && res.plan.installments.length >= 2 ? res.plan : null;
+    setDuplicates(newPlan
+      ? findPlanDuplicates(res.draft, newPlan.installments, existing)
+      : findPossibleDuplicates(res.draft, existing));
     setWarnings(res.warnings);
+    setDraft(res.draft);
+    setPlan(newPlan);
+    setPayMode("rate");
+    setSelected(newPlan ? defaultSelection(newPlan, romeToday()) : []);
     setPrefill(res.draft);
     setVersion((v) => v + 1);
+  }
+
+  /** A rate o in unica soluzione: con l'unica soluzione il modulo torna quello di una scadenza normale. */
+  function choosePayMode(mode: "rate" | "single") {
+    if (!draft || !plan || mode === payMode) return;
+    setPayMode(mode);
+    if (mode === "single" && plan.single_payment) {
+      setPrefill({ ...draft, recurrence: "none", due_date: plan.single_payment.due_date, amount_expected: plan.single_payment.amount });
+    } else {
+      setPrefill(draft);
+    }
+    setVersion((v) => v + 1);
+  }
+
+  function toggleRate(n: number) {
+    setSelected((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n].sort((a, b) => a - b)));
   }
 
   async function proposeFromText() {
@@ -199,12 +230,56 @@ export default function NewDeadlineWithAi() {
             <p className="mt-2 flex flex-wrap items-center gap-2 text-amber-900">
               <span>
                 {docMeta?.document_type ? DOC_LABELS[docMeta.document_type] : "Documento"}
-                {docMeta?.issuer ? ` · ${docMeta.issuer}` : ""}: <b>{doc.name}</b> verrà allegato quando salvi.
+                {docMeta?.issuer ? ` · ${docMeta.issuer}` : ""}: <b>{doc.name}</b> verrà allegato {plan && payMode === "rate" ? "a ogni rata" : ""} quando salvi.
               </span>
               <button type="button" className="inline-flex items-center gap-1 underline" onClick={() => { setDoc(null); setDocMeta(null); }}>
                 <X size={14} aria-hidden /> Non allegarlo
               </button>
             </p>
+          )}
+          {plan && (
+            <div className="mt-3 rounded-xl border border-amber-200 bg-white p-3 text-slate-800">
+              <p className="font-semibold">
+                Ho trovato {plan.installments.length} rate{plan.total !== null ? <> per un totale di {formatCurrency(plan.total)}</> : null}.
+                {plan.single_payment ? " Come paghi?" : " Quali vuoi creare?"}
+              </p>
+              {plan.single_payment && (
+                <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Modalità di pagamento">
+                  {([["rate", "A rate"], ["single", `Unica soluzione: ${formatDateIT(plan.single_payment.due_date)} · ${formatCurrency(plan.single_payment.amount)}`]] as const).map(([mode, label]) => (
+                    <button key={mode} type="button" role="radio" aria-checked={payMode === mode} onClick={() => choosePayMode(mode)}
+                      className={`min-h-11 rounded-full border px-4 text-sm font-medium transition ${payMode === mode ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-slate-500"}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {payMode === "rate" && (
+                <>
+                  <ul className="mt-2 space-y-1">
+                    {plan.installments.map((x) => {
+                      const past = x.due_date < romeToday();
+                      return (
+                        <li key={x.number}>
+                          <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 hover:bg-slate-50">
+                            <input type="checkbox" className="h-5 w-5" checked={selected.includes(x.number)} onChange={() => toggleRate(x.number)} />
+                            <span className="w-16 font-medium">Rata {x.number}</span>
+                            <span>{formatDateIT(x.due_date)}</span>
+                            <span className="ml-auto tabular-nums">{formatCurrency(x.amount)}</span>
+                            {past && <span className="rounded-full bg-slate-100 px-2 text-xs text-slate-600">già scaduta</span>}
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-2 text-xs text-slate-600">
+                    {selected.length
+                      ? `Creo ${selected.length === 1 ? "1 scadenza" : `${selected.length} scadenze`}${selectedTotal(plan, selected) !== null ? ` per ${formatCurrency(selectedTotal(plan, selected))}` : ""}, ognuna con i suoi promemoria.`
+                      : "Scegli almeno una rata."}
+                    {plan.installments.some((x) => x.due_date < romeToday()) ? " Le rate già scadute non sono selezionate: spuntale se devi ancora pagarle." : ""}
+                  </p>
+                </>
+              )}
+            </div>
           )}
           {warnings.length > 0 && (
             <ul className="mt-2 list-disc space-y-1 pl-5 text-amber-900">
@@ -227,7 +302,8 @@ export default function NewDeadlineWithAi() {
         </section>
       )}
 
-      <DeadlineForm key={version} prefill={prefill} afterCreate={doc ? attachAfterCreate : undefined} />
+      <DeadlineForm key={version} prefill={prefill} afterCreate={doc ? attachAfterCreate : undefined}
+        installments={plan && payMode === "rate" ? { plan, selected } : undefined} />
     </>
   );
 }
