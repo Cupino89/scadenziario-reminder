@@ -20,13 +20,17 @@ export type DeadlinePrefill = Partial<{
   notes: string | null; reminder_days: number[]; owner_id: string | null; asset_id: string | null;
 }>;
 
-export default function DeadlineForm({ initial, prefill, afterCreate, installments }: {
+export default function DeadlineForm({ initial, prefill, afterCreate, installments, extraEntities, forceLink }: {
   initial?: Deadline;
   prefill?: DeadlinePrefill;
   /** Solo per una scadenza nuova: lavoro da fare dopo il salvataggio (es. allegare il documento letto dall'AI). */
   afterCreate?: (deadlineId: string) => Promise<void>;
   /** Piano a rate: si crea una scadenza una tantum per ogni rata scelta, con i campi comuni del modulo. */
   installments?: { plan: Plan; selected: number[] };
+  /** Persone o beni appena creati fuori dal modulo (es. dalla proposta dell'AI), da mostrare negli elenchi. */
+  extraEntities?: Pick<Entity, "id" | "name" | "entity_type">[];
+  /** Collegamento da impostare dall'esterno; cambia oggetto per applicarlo di nuovo. */
+  forceLink?: { owner_id?: string; asset_id?: string };
 }) {
   const rates = !initial && installments ? installments : undefined;
   const chosen = rates ? rates.plan.installments.filter((x) => rates.selected.includes(x.number)) : [];
@@ -56,6 +60,18 @@ export default function DeadlineForm({ initial, prefill, afterCreate, installmen
   const [saving, setSaving] = useState(false);
   const [entities, setEntities] = useState<Entity[]>([]);
   useEffect(() => { supabase.from("entities").select("*").order("name").then(({data}) => setEntities((data ?? []) as Entity[])); }, []);
+  const choices: Pick<Entity, "id" | "name" | "entity_type">[] = [
+    ...entities,
+    ...(extraEntities ?? []).filter((x) => !entities.some((e) => e.id === x.id)),
+  ];
+  useEffect(() => {
+    if (!forceLink) return;
+    setForm((prev) => ({
+      ...prev,
+      ...(forceLink.owner_id ? { owner_id: forceLink.owner_id } : {}),
+      ...(forceLink.asset_id ? { asset_id: forceLink.asset_id } : {}),
+    }));
+  }, [forceLink]);
 
   function update(name: string, value: string | boolean) {
     setForm((prev) => ({ ...prev, [name]: value }));
@@ -200,16 +216,16 @@ export default function DeadlineForm({ initial, prefill, afterCreate, installmen
         <Field label="Proprietario (facoltativo)">
           <select className="input" value={form.owner_id} onChange={(e) => update("owner_id", e.target.value)}>
             <option value="">Nessun proprietario</option>
-            {entities.filter((e) => e.entity_type === "person").map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            {choices.filter((e) => e.entity_type === "person").map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
         </Field>
 
         <Field label="Bene collegato (facoltativo)">
           <select className="input" value={form.asset_id} onChange={(e) => update("asset_id", e.target.value)}>
             <option value="">Nessun bene</option>
-            {entities.filter((e) => e.entity_type !== "person").map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            {choices.filter((e) => e.entity_type !== "person").map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
-          {entities.length === 0 && <span className="mt-1 block text-xs text-slate-500">Puoi aggiungere persone e beni dalla sezione Persone e beni.</span>}
+          {choices.length === 0 && <span className="mt-1 block text-xs text-slate-500">Puoi aggiungere persone e beni dalla sezione Persone e beni.</span>}
         </Field>
 
         {rates ? (

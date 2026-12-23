@@ -10,6 +10,8 @@ import { giveDocumentConsent, hasDocumentConsent, requestAiDraft, requestAiDraft
 import { attachmentTypeFor, findPlanDuplicates, findPossibleDuplicates, type AiDraft, type DocumentMeta, type ExistingDeadline, type PossibleDuplicate } from "@/lib/aiDraft";
 import { defaultSelection, selectedTotal, type Plan } from "@/lib/installments";
 import { romeToday } from "@/lib/dashboard";
+import type { EntityLite, Suggestions } from "@/lib/entityMatch";
+import EntitySuggestions from "@/components/EntitySuggestions";
 import { prepareDocument, type PreparedDocument } from "@/lib/documentPrep";
 import { addDocument } from "@/lib/attachments";
 import { formatCurrency, formatDateIT } from "@/lib/date";
@@ -37,6 +39,12 @@ export default function NewDeadlineWithAi() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [payMode, setPayMode] = useState<"rate" | "single">("rate");
   const [selected, setSelected] = useState<number[]>([]);
+  // Intestatario o bene non in elenco: proposta di aggiungerli e collegarli.
+  const [suggestions, setSuggestions] = useState<Suggestions>({ owner: null, asset: null });
+  const [entityList, setEntityList] = useState<EntityLite[]>([]);
+  const [linkNow, setLinkNow] = useState<{ owner_id?: string; asset_id?: string } | undefined>(undefined);
+  // Cambia solo con una nuova proposta (non quando si passa da rate a unica soluzione).
+  const [proposalId, setProposalId] = useState(0);
   const [consentChecked, setConsentChecked] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
@@ -54,6 +62,11 @@ export default function NewDeadlineWithAi() {
       .select("id, title, category, due_date, owner_id, asset_id, amount_expected")
       .is("deleted_at", null);
     const existing = (data ?? []) as ExistingDeadline[];
+    const { data: ents } = await supabase.from("entities").select("id, name, entity_type, description").order("name");
+    setEntityList((ents ?? []) as EntityLite[]);
+    setSuggestions(res.suggestions ?? { owner: null, asset: null });
+    setLinkNow(undefined);
+    setProposalId((n) => n + 1);
     const newPlan = res.plan && res.plan.installments.length >= 2 ? res.plan : null;
     setDuplicates(newPlan
       ? findPlanDuplicates(res.draft, newPlan.installments, existing)
@@ -77,6 +90,15 @@ export default function NewDeadlineWithAi() {
       setPrefill(draft);
     }
     setVersion((v) => v + 1);
+  }
+
+  /** Persona o bene aggiunti (o scelti) dalla proposta: si collegano nel modulo e restano collegati se il modulo si ricarica. */
+  function linkEntity(role: "owner" | "asset", e: EntityLite) {
+    const link = role === "owner" ? { owner_id: e.id } : { asset_id: e.id };
+    setEntityList((list) => (list.some((x) => x.id === e.id) ? list : [...list, e]));
+    setDraft((d) => (d ? { ...d, ...link } : d));
+    setPrefill((p) => (p ? { ...p, ...link } : p));
+    setLinkNow(link);
   }
 
   function toggleRate(n: number) {
@@ -281,6 +303,7 @@ export default function NewDeadlineWithAi() {
               )}
             </div>
           )}
+          <EntitySuggestions key={proposalId} suggestions={suggestions} entities={entityList} onLink={linkEntity} />
           {warnings.length > 0 && (
             <ul className="mt-2 list-disc space-y-1 pl-5 text-amber-900">
               {warnings.map((w, i) => <li key={i}>{w}</li>)}
@@ -303,7 +326,8 @@ export default function NewDeadlineWithAi() {
       )}
 
       <DeadlineForm key={version} prefill={prefill} afterCreate={doc ? attachAfterCreate : undefined}
-        installments={plan && payMode === "rate" ? { plan, selected } : undefined} />
+        installments={plan && payMode === "rate" ? { plan, selected } : undefined}
+        extraEntities={entityList} forceLink={linkNow} />
     </>
   );
 }
