@@ -171,9 +171,9 @@ alter table public.attachments add constraint attachments_occurrence_id_fkey FOR
 alter table public.attachments add constraint attachments_payment_id_fkey FOREIGN KEY (payment_id) REFERENCES public.payments(id) ON DELETE SET NULL;
 alter table public.attachments add constraint attachments_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id);
 alter table public.deadline_occurrences add constraint deadline_occurrences_deadline_id_fkey FOREIGN KEY (deadline_id) REFERENCES public.deadlines(id) ON DELETE CASCADE;
-alter table public.deadlines add constraint deadlines_asset_id_user_id_fkey FOREIGN KEY (asset_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL;
+alter table public.deadlines add constraint deadlines_asset_id_user_id_fkey FOREIGN KEY (asset_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL (asset_id);
 alter table public.deadlines add constraint deadlines_entity_id_fkey FOREIGN KEY (entity_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL (entity_id);
-alter table public.deadlines add constraint deadlines_owner_id_user_id_fkey FOREIGN KEY (owner_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL;
+alter table public.deadlines add constraint deadlines_owner_id_user_id_fkey FOREIGN KEY (owner_id, user_id) REFERENCES public.entities(id, user_id) ON DELETE SET NULL (owner_id);
 alter table public.deadlines add constraint deadlines_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id);
 alter table public.entities add constraint entities_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
 alter table public.notification_preferences add constraint notification_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
