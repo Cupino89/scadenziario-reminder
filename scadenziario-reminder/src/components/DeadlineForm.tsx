@@ -20,6 +20,9 @@ export type DeadlinePrefill = Partial<{
   notes: string | null; reminder_days: number[]; owner_id: string | null; asset_id: string | null;
 }>;
 
+/** Il minimo per mostrare una persona o un bene negli elenchi del modulo. */
+type EntityChoice = { id: string; name: string; entity_type: string };
+
 export default function DeadlineForm({ initial, prefill, afterCreate, installments, extraEntities, forceLink }: {
   initial?: Deadline;
   prefill?: DeadlinePrefill;
@@ -28,7 +31,7 @@ export default function DeadlineForm({ initial, prefill, afterCreate, installmen
   /** Piano a rate: si crea una scadenza una tantum per ogni rata scelta, con i campi comuni del modulo. */
   installments?: { plan: Plan; selected: number[] };
   /** Persone o beni appena creati fuori dal modulo (es. dalla proposta dell'AI), da mostrare negli elenchi. */
-  extraEntities?: Pick<Entity, "id" | "name" | "entity_type">[];
+  extraEntities?: EntityChoice[];
   /** Collegamento da impostare dall'esterno; cambia oggetto per applicarlo di nuovo. */
   forceLink?: { owner_id?: string; asset_id?: string };
 }) {
@@ -60,7 +63,7 @@ export default function DeadlineForm({ initial, prefill, afterCreate, installmen
   const [saving, setSaving] = useState(false);
   const [entities, setEntities] = useState<Entity[]>([]);
   useEffect(() => { supabase.from("entities").select("*").order("name").then(({data}) => setEntities((data ?? []) as Entity[])); }, []);
-  const choices: Pick<Entity, "id" | "name" | "entity_type">[] = [
+  const choices: EntityChoice[] = [
     ...entities,
     ...(extraEntities ?? []).filter((x) => !entities.some((e) => e.id === x.id)),
   ];
