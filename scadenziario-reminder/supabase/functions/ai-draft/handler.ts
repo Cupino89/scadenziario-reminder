@@ -126,7 +126,7 @@ export function createHandler(env: Env, getProvider: () => AiProvider | null, ht
         return json({ error: checked.error }, 422);
       }
       await finish("ok", result.inputTokens, result.outputTokens, null);
-      return json({ draft: checked.draft, warnings: checked.warnings, document: checked.document, plan: checked.plan, provider: provider.name, model: provider.model });
+      return json({ draft: checked.draft, warnings: checked.warnings, document: checked.document, plan: checked.plan, suggestions: checked.suggestions, provider: provider.name, model: provider.model });
     } catch (e) {
       const usage = (e as { usage?: { inputTokens: number; outputTokens: number } }).usage;
       const message = e instanceof ProviderError ? e.message : `interno: ${(e as Error).message}`;

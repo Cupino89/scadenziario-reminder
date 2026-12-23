@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import type { AiDraft, DocumentMeta } from "@/lib/aiDraft";
 import type { PreparedDocument } from "@/lib/documentPrep";
 import type { Plan } from "@/lib/installments";
+import type { Suggestions } from "@/lib/entityMatch";
 
 export type AiDraftResponse = {
   draft: AiDraft;
@@ -10,6 +11,8 @@ export type AiDraftResponse = {
   document: DocumentMeta | null;
   /** Piano a rate letto dal documento o dal testo (almeno 2 rate), altrimenti null. */
   plan?: Plan | null;
+  /** Intestatario o bene letti ma non presenti in elenco: l'app propone di aggiungerli. */
+  suggestions?: Suggestions;
   provider: string;
   model: string;
 };
